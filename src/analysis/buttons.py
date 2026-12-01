@@ -1,6 +1,6 @@
 """
 Buttons Analysis Module
-Tracks button presses, release times, hold durations, and detects contact chatter (bounce) < 7 ms.
+Tracks button presses, release times, hold durations, and detects contact chatter (bounce) < 15 ms.
 """
 
 from typing import Dict, List, Optional, Tuple
@@ -36,10 +36,10 @@ class ButtonStats:
 class ButtonsAnalyzer:
     """
     Analyzes button press events in real time.
-    Flags physical contact chatter whenever state changes faster than 7 ms threshold.
+    Flags physical contact chatter whenever state changes faster than 15 ms threshold.
     """
 
-    CHATTER_THRESHOLD_MS: float = 7.0
+    CHATTER_THRESHOLD_MS: float = 15.0
 
     def __init__(self):
         self.buttons: Dict[int, ButtonStats] = {}
@@ -78,7 +78,7 @@ class ButtonsAnalyzer:
                 if delta_ms < btn.min_press_interval_ms:
                     btn.min_press_interval_ms = delta_ms
 
-                # Chatter check: rapid re-press (< 7 ms) indicates contact bounce
+                # Chatter check: rapid re-press (< 15 ms) indicates contact bounce
                 if 0.0 < delta_ms < self.CHATTER_THRESHOLD_MS:
                     btn.chatter_count += 1
                     event = ChatterEvent(
@@ -100,7 +100,7 @@ class ButtonsAnalyzer:
                 hold_ms = now_ms - (btn.last_press_time * 1000.0)
                 btn.last_hold_duration_ms = hold_ms
 
-                # Chatter check: micro-release (< 7 ms hold)
+                # Chatter check: micro-release (< 15 ms hold)
                 if 0.0 < hold_ms < self.CHATTER_THRESHOLD_MS:
                     btn.chatter_count += 1
                     event = ChatterEvent(
@@ -108,7 +108,7 @@ class ButtonsAnalyzer:
                         button_name=btn.name,
                         timestamp=timestamp,
                         delta_ms=hold_ms,
-                        transition="Micro-release (< 7ms hold)"
+                        transition="Micro-release (< 15ms hold)"
                     )
                     btn.chatter_history.append(event)
                     self.all_chatter_events.append(event)

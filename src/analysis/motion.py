@@ -122,6 +122,10 @@ class MotionAnalyzer:
         self._sample_idx: int = 0
         self.history: Deque[Tuple[float, float, float, float]] = collections.deque(maxlen=300)
 
+        # Automatic initial stationary bias calibration
+        self._auto_cal_done: bool = False
+        self._auto_cal_samples: list = []
+
     def reset(self):
         """Resets orientation, baseline, bias, and history."""
         with self._lock:
@@ -137,6 +141,8 @@ class MotionAnalyzer:
             self._start_ts = None
             self._last_sync_ts = None
             self._sample_idx = 0
+            self._auto_cal_done = False
+            self._auto_cal_samples.clear()
             self.history.clear()
 
     def recenter(self, calibrate_bias: bool = True):
@@ -145,6 +151,8 @@ class MotionAnalyzer:
         If calibrate_bias is True and gyro is roughly still, captures current gyro reading as bias.
         """
         with self._lock:
+            self._auto_cal_done = True
+            self._auto_cal_samples.clear()
             self.quaternion = (1.0, 0.0, 0.0, 0.0)
             self.pitch_deg = 0.0
             self.yaw_deg = 0.0
@@ -209,7 +217,40 @@ class MotionAnalyzer:
 
     def _commit_sample(self, timestamp: float):
         """Updates velocities, accelerometer shift, 3D quaternion, and rolling angle history."""
-        # Convert raw gyro to deg/s (subtract calibrated bias + small deadband < 0.3 deg/s)
+        # Convert raw accel to g
+        self.ax_g = self._raw_ax / self.accel_res[ABS_X]
+        self.ay_g = self._raw_ay / self.accel_res[ABS_Y]
+        self.az_g = self._raw_az / self.accel_res[ABS_Z]
+
+        # One-time initial stationary gyro bias & resting accel baseline calibration
+        if not self._auto_cal_done:
+            raw_gx_dps = abs(self._raw_gx / self.gyro_res[ABS_RX])
+            raw_gy_dps = abs(self._raw_gy / self.gyro_res[ABS_RY])
+            raw_gz_dps = abs(self._raw_gz / self.gyro_res[ABS_RZ])
+            has_nonzero = (self._raw_ax != 0 or self._raw_ay != 0 or self._raw_az != 0)
+            if has_nonzero and raw_gx_dps < 3.0 and raw_gy_dps < 3.0 and raw_gz_dps < 3.0:
+                self._auto_cal_samples.append((
+                    float(self._raw_gx), float(self._raw_gy), float(self._raw_gz),
+                    self.ax_g, self.ay_g, self.az_g,
+                ))
+                if len(self._auto_cal_samples) >= 15:
+                    n = float(len(self._auto_cal_samples))
+                    self._bias_gx = sum(s[0] for s in self._auto_cal_samples) / n
+                    self._bias_gy = sum(s[1] for s in self._auto_cal_samples) / n
+                    self._bias_gz = sum(s[2] for s in self._auto_cal_samples) / n
+                    self._base_ax_g = sum(s[3] for s in self._auto_cal_samples) / n
+                    self._base_ay_g = sum(s[4] for s in self._auto_cal_samples) / n
+                    self._base_az_g = sum(s[5] for s in self._auto_cal_samples) / n
+                    self.quaternion = (1.0, 0.0, 0.0, 0.0)
+                    self.pitch_deg = 0.0
+                    self.yaw_deg = 0.0
+                    self.roll_deg = 0.0
+                    self._auto_cal_done = True
+                    self._auto_cal_samples.clear()
+            elif raw_gx_dps >= 15.0 or raw_gy_dps >= 15.0 or raw_gz_dps >= 15.0:
+                self._auto_cal_samples.clear()
+
+        # Convert raw gyro to deg/s (subtract calibrated bias + small deadband < 0.25 deg/s)
         gx = (self._raw_gx - self._bias_gx) / self.gyro_res[ABS_RX]
         gy = (self._raw_gy - self._bias_gy) / self.gyro_res[ABS_RY]
         gz = (self._raw_gz - self._bias_gz) / self.gyro_res[ABS_RZ]
@@ -218,10 +259,6 @@ class MotionAnalyzer:
         self.gy_dps = 0.0 if abs(gy) < 0.25 else gy
         self.gz_dps = 0.0 if abs(gz) < 0.25 else gz
 
-        # Convert raw accel to g and compute relative shift
-        self.ax_g = self._raw_ax / self.accel_res[ABS_X]
-        self.ay_g = self._raw_ay / self.accel_res[ABS_Y]
-        self.az_g = self._raw_az / self.accel_res[ABS_Z]
         self.shift_x_g = self.ax_g - self._base_ax_g
         self.shift_y_g = self.ay_g - self._base_ay_g
         self.shift_z_g = self.az_g - self._base_az_g

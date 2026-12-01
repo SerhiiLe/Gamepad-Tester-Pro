@@ -42,9 +42,14 @@ def discover_gamepads() -> List[GamepadDevice]:
     devices: List[GamepadDevice] = []
     seen_events: Set[str] = set()
 
-    # 1. Map hidraw devices by device name
+    # 1. Map hidraw devices by device name and sysfs parent path
     hidraw_map: Dict[str, str] = {}
+    hidraw_sysfs_map: Dict[str, str] = {}
     for h in sorted(glob.glob('/dev/hidraw*')):
+        h_base = os.path.basename(h)
+        h_sys = os.path.realpath(f'/sys/class/hidraw/{h_base}/device')
+        if h_sys and os.path.exists(h_sys):
+            hidraw_sysfs_map[h_sys] = h
         try:
             fd = os.open(h, os.O_RDWR | os.O_NONBLOCK)
             buf = bytearray(256)
@@ -91,7 +96,19 @@ def discover_gamepads() -> List[GamepadDevice]:
                 continue
 
             if is_gamepad_btn or is_joystick_btn or has_sticks:
-                h_path = hidraw_map.get(name)
+                h_path = None
+                ev_base = os.path.basename(ev)
+                p_sys = os.path.realpath(f'/sys/class/input/{ev_base}/device')
+                for _ in range(4):
+                    if p_sys in hidraw_sysfs_map:
+                        h_path = hidraw_sysfs_map[p_sys]
+                        break
+                    parent = os.path.dirname(p_sys)
+                    if not parent or parent == p_sys:
+                        break
+                    p_sys = parent
+                if not h_path:
+                    h_path = hidraw_map.get(name)
                 dev = GamepadDevice(name, event_path=ev, hidraw_path=h_path,
                                     key_bits=key_bits, abs_bits=abs_bits, ev_bits=ev_bits)
                 devices.append(dev)

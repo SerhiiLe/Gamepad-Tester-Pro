@@ -23,7 +23,7 @@ from ..core.constants import (
 )
 from ..core.device import GamepadDevice
 from ..core.discovery import discover_gamepads
-from ..core.reader import InputReader, RawInputEvent
+from ..core.reader import InputReader, HidrawSeqReader, RawInputEvent
 from ..core.profiles import PROFILES, get_button_info, get_axis_info
 
 from ..analysis.polling import PollingAnalyzer
@@ -65,6 +65,7 @@ class MainWindow(QMainWindow):
         self.input_reader: Optional[InputReader] = None
         self.touchpad_reader: Optional[InputReader] = None
         self.motion_reader: Optional[InputReader] = None
+        self.hidraw_seq_reader: Optional[HidrawSeqReader] = None
 
         self.polling_analyzer = PollingAnalyzer()
         self.buttons_analyzer = ButtonsAnalyzer()
@@ -268,7 +269,7 @@ class MainWindow(QMainWindow):
 
     def _stop_readers(self):
         """Stops all active background input reader threads."""
-        for attr in ("input_reader", "touchpad_reader", "motion_reader"):
+        for attr in ("input_reader", "touchpad_reader", "motion_reader", "hidraw_seq_reader"):
             reader = getattr(self, attr, None)
             if reader:
                 reader.stop()
@@ -363,6 +364,14 @@ class MainWindow(QMainWindow):
         if motion_path and motion_path not in (dev.event_path, tp_path):
             self.motion_reader = InputReader(motion_path, event_callback=self._on_motion_event)
             self.motion_reader.start()
+
+        if getattr(dev, 'is_dualsense', False) and getattr(dev, 'hidraw_path', None):
+            self.hidraw_seq_reader = HidrawSeqReader(
+                dev.hidraw_path,
+                is_dualsense=True,
+                packet_callback=self.polling_analyzer.record_hw_seq_packet,
+            )
+            self.hidraw_seq_reader.start()
 
     def _update_axis_mappings(self):
         """Resolves axis codes for Left/Right sticks and Triggers from active profile and device."""

@@ -28,14 +28,22 @@ class TestGamepadAnalyzers(unittest.TestCase):
         self.assertEqual(summary1["total_chatter_events"], 0)
         self.assertEqual(summary1["status"], "PASS")
 
-        # Contact chatter: bounce within 3 ms (< 7 ms threshold)
-        t += 0.003
+        # Contact chatter: bounce within 12 ms (< 15 ms threshold)
+        t += 0.012
         analyzer.process_button_event(0x130, True, t, name="Cross")
 
         summary2 = analyzer.get_summary()
         self.assertEqual(summary2["total_chatter_events"], 1)
         self.assertEqual(summary2["status"], "FAIL_CHATTER")
         self.assertIn("Cross", summary2["faulty_buttons"])
+
+        # Normal spacing >= 15 ms (20 ms hold + 20 ms release) must NOT trigger additional chatter
+        t += 0.020
+        analyzer.process_button_event(0x130, False, t, name="Cross")
+        t += 0.020
+        analyzer.process_button_event(0x130, True, t, name="Cross")
+        summary3 = analyzer.get_summary()
+        self.assertEqual(summary3["total_chatter_events"], 1)
 
     def test_stick_circularity_and_snapback(self):
         import math
@@ -979,6 +987,281 @@ class TestGamepadAnalyzers(unittest.TestCase):
         pw = PollingWidget(pa)
         pw.update_view()
         pw.plot.repaint()
+
+    def test_dualsense_bt_flags_siblings_reports_and_seq_polling(self):
+        """Verifies DualSense BT flags (is_ds4=False), sibling probing without Phys=, HID reports, and hw seq polling."""
+        import struct
+        import zlib
+        from src.core.device import GamepadDevice
+        from src.analysis.polling import PollingAnalyzer
+
+        # 1. DualSense must never match is_ds4
+        ds_bt = GamepadDevice("DualSense Wireless Controller", event_path=None, hidraw_path="/dev/hidraw99")
+        ds_bt.vendor_id = 0x054C
+        ds_bt.product_id = 0x0CE6
+        ds_bt.bus = 0x05
+        ds_bt.is_wireless = True
+        self.assertTrue(ds_bt.is_dualsense)
+        self.assertFalse(ds_bt.is_ds4)
+
+        ds4 = GamepadDevice("Wireless Controller", event_path=None)
+        self.assertFalse(ds4.is_dualsense)
+        self.assertTrue(ds4.is_ds4)
+
+        # 2. BT _probe_siblings finds Motion Sensors & Touchpad when P: Phys= is empty
+        proc_sample = (
+            "I: Bus=0005 Vendor=054c Product=0ce6 Version=8100\n"
+            "N: Name=\"DualSense Wireless Controller\"\n"
+            "P: Phys=\n"
+            "S: Sysfs=/devices/virtual/misc/uhid/0005:054C:0CE6.0005/input/input24\n"
+            "U: Uniq=4c:b9:9b:b2:04:18\n"
+            "H: Handlers=js0 event14\n"
+            "B: FF=107030000 0\n\n"
+            "I: Bus=0005 Vendor=054c Product=0ce6 Version=8100\n"
+            "N: Name=\"DualSense Wireless Controller Motion Sensors\"\n"
+            "P: Phys=\n"
+            "S: Sysfs=/devices/virtual/misc/uhid/0005:054C:0CE6.0005/input/input25\n"
+            "U: Uniq=4c:b9:9b:b2:04:18\n"
+            "H: Handlers=event15\n\n"
+            "I: Bus=0005 Vendor=054c Product=0ce6 Version=8100\n"
+            "N: Name=\"DualSense Wireless Controller Touchpad\"\n"
+            "P: Phys=\n"
+            "S: Sysfs=/devices/virtual/misc/uhid/0005:054C:0CE6.0005/input/input26\n"
+            "U: Uniq=4c:b9:9b:b2:04:18\n"
+            "H: Handlers=mouse1 event16\n"
+        )
+        ds_bt.event_path = "/dev/input/event14"
+        ds_bt._probe_siblings(proc_content=proc_sample)
+        self.assertTrue(ds_bt.has_ff)
+        self.assertTrue(ds_bt.has_motion)
+        self.assertEqual(ds_bt.motion_event_path, "/dev/input/event15")
+        self.assertTrue(ds_bt.has_touchpad)
+        self.assertEqual(ds_bt.touchpad_event_path, "/dev/input/event16")
+
+        # 3. DualSense HID report builder (BT 0x31 CRC32 + USB 0x02)
+        bt_rep = ds_bt.build_dualsense_report(led_r=10, led_g=20, led_b=30, is_bluetooth=True)
+        self.assertEqual(len(bt_rep), 78)
+        self.assertEqual(bt_rep[0], 0x31)
+        self.assertEqual(bt_rep[2], 0x10)
+        self.assertEqual(bt_rep[4], 0x04)
+        self.assertEqual(list(bt_rep[47:50]), [10, 20, 30])
+        expected_crc = zlib.crc32(b'\xA2' + bytes(bt_rep[:74])) & 0xFFFFFFFF
+        actual_crc = struct.unpack_from('<I', bt_rep, 74)[0]
+        self.assertEqual(actual_crc, expected_crc)
+
+        usb_rep = ds_bt.build_dualsense_report(motor_l=128, motor_r=64, led_r=255, led_g=0, led_b=128, is_bluetooth=False)
+        self.assertEqual(len(usb_rep), 48)
+        self.assertEqual(usb_rep[0], 0x02)
+        self.assertEqual(usb_rep[1], 0x03)
+        self.assertEqual(usb_rep[2], 0x04)
+        self.assertEqual(usb_rep[3], 64)
+        self.assertEqual(usb_rep[4], 128)
+        self.assertEqual(list(usb_rep[45:48]), [255, 0, 128])
+
+        # 4. PollingAnalyzer: sparse evdev idle gaps on wireless must not fake packet drops
+        pa_evdev = PollingAnalyzer(is_wireless=True)
+        t = 10.0
+        for _ in range(30):
+            pa_evdev.record_packet(t)
+            t += 0.004
+        for _ in range(10):
+            pa_evdev.record_packet(t)
+            t += 0.030  # Idle gap in evdev (not a drop!)
+        self.assertEqual(pa_evdev.dropped_packets_count, 0)
+
+        # 5. PollingAnalyzer: hardware seq tracking handles BT bursts and counts real drops
+        pa_seq = PollingAnalyzer(is_wireless=True)
+        ts = 100.0
+        seq = 0
+        for burst in range(30):
+            # 3 packets burst every 3.85ms (~779 Hz)
+            for sub in range(3):
+                if burst == 15 and sub == 1:
+                    seq = (seq + 2) % 256  # Skip 2 packets!
+                pa_seq.record_hw_seq_packet(ts + sub * 0.00002, seq)
+                seq = (seq + 1) % 256
+            ts += 0.00385
+
+        sum_seq = pa_seq.get_summary()
+        self.assertTrue(sum_seq["hw_seq_supported"])
+        self.assertEqual(sum_seq["dropped_packets"], 2)
+        self.assertGreater(sum_seq["current_hz"], 700.0)
+
+    def test_anomalies_zero_zone_snapback_ranges_and_pdf_charts(self):
+        """Verifies <=6% / <=18% / >18% snapback tiers, exact-zero/circle/1.4 anomalies, zero zone, and PDF charts."""
+        import math
+        import tempfile
+
+        # 1. Snapback 3-tier grading: 4% (GOOD), 12% (ACCEPTABLE), 22% (DEFECT)
+        def run_snap_flick(overshoot_norm: float) -> dict:
+            st = StickAnalyzer("SnapTest")
+            st.active_stage = 4
+            tt = 10.0
+            for _ in range(5):
+                st.update_axis(0x00, 32767, tt, is_x=True)
+                tt += 0.010
+            st.update_axis(0x00, int(-overshoot_norm * 32767), tt, is_x=True)
+            tt += 0.070
+            st.update_axis(0x00, 0, tt, is_x=True)
+            return st.get_summary()
+
+        s_good = run_snap_flick(0.04)
+        self.assertEqual(s_good["snapback_grade"], "GOOD")
+        self.assertEqual(s_good["status"], "PASS")
+        self.assertEqual(s_good["snapback_flicks"], 0)
+
+        s_ok = run_snap_flick(0.12)
+        self.assertEqual(s_ok["snapback_grade"], "ACCEPTABLE")
+        self.assertEqual(s_ok["status"], "ACCEPTABLE")
+
+        s_bad = run_snap_flick(0.22)
+        self.assertEqual(s_bad["snapback_grade"], "DEFECT")
+        self.assertEqual(s_bad["status"], "FAIL_SNAPBACK")
+
+        # 2. Exact zero (software deadzone) + Exact circle (software bezel clamping)
+        st_sw = StickAnalyzer("Left Software")
+        st_sw.active_stage = 2
+        t = 50.0
+        for deg in range(0, 360, 5):
+            rad = math.radians(deg)
+            st_sw.update_axis(0x00, int(math.cos(rad) * 32767), t, is_x=True)
+            st_sw.update_axis(0x01, int(-math.sin(rad) * 32767), t, is_x=False)
+            t += 0.010
+        st_sw.active_stage = 1
+        for _ in range(52):
+            st_sw.update_axis(0x00, 0, t, is_x=True)
+            st_sw.update_axis(0x01, 0, t, is_x=False)
+            t += 0.050
+        ls_sum = st_sw.get_summary()
+        self.assertTrue(ls_sum["anomaly_exact_zero"])
+        self.assertTrue(ls_sum["anomaly_exact_circle"])
+
+        # 3. Real zero drift zone + Square gate (~1.41 diagonal) + transient deflection exclusion
+        st_sq = StickAnalyzer("Right Square")
+        st_sq.active_stage = 2
+        t = 80.0
+        for deg in range(0, 360, 5):
+            rad = math.radians(deg)
+            ca, sa = math.cos(rad), math.sin(rad)
+            sc = 1.0 / max(abs(ca), abs(sa))
+            st_sq.update_axis(0x00, int(ca * sc * 32767), t, is_x=True)
+            st_sq.update_axis(0x01, int(-sa * sc * 32767), t, is_x=False)
+            t += 0.010
+        st_sq.active_stage = 1
+        # Simulate user deflecting stick out to +0.50 and returning through +0.18 (must be excluded!)
+        for defl in [0.18, 0.35, 0.55, 0.30, 0.16]:
+            st_sq.update_axis(0x00, int(defl * 32767), t, is_x=True)
+            st_sq.update_axis(0x01, 0, t, is_x=False)
+            t += 0.020
+        # Now let stick settle for >0.35s and sample resting zero zone around X=+6.5%, Y=-4.0% over 2.2s
+        for k in range(55):
+            jx = int((0.065 + 0.002 * math.sin(k)) * 32767)
+            jy = int((0.040 + 0.002 * math.cos(k)) * 32767)  # raw positive -> curr_y negative (-4.0%)
+            st_sq.update_axis(0x00, jx, t, is_x=True)
+            st_sq.update_axis(0x01, jy, t, is_x=False)
+            t += 0.050
+        rs_sum = st_sq.get_summary()
+        self.assertTrue(rs_sum["anomaly_square_gate"])
+        self.assertTrue(rs_sum["center_tested"])
+        self.assertGreater(rs_sum["center_mean_x_pct"], 5.0)
+        self.assertLess(rs_sum["center_mean_y_pct"], -3.0)
+        # Ensure deflection transient x=0.16..0.55 did NOT leak into center_samples
+        self.assertLess(max(p[0] for p in rs_sum["center_samples"]), 0.10)
+        self.assertGreater(len(rs_sum["center_samples"]), 10)
+
+        # 4. Text & PDF report contain anomaly diagnostics and both embedded diagrams
+        dev_info = {"name": "Test Controller", "vid": 0x054C, "pid": 0x0CE6, "event_path": "/dev/input/event0", "layout": "dualsense"}
+        pdata = {"current_hz": 500.0, "nominal_target_hz": 500, "jitter_stddev_ms": 0.2, "total_packets": 100, "dedup_packets": 0, "dropped_packets": 0, "is_wireless": False, "status": "PASS"}
+        bdata = {"total_buttons_tested": 10, "total_chatter_events": 0, "faulty_buttons": [], "status": "PASS"}
+        trigs = {"L2": {"raw_max": 255, "current_val_pct": 0.0, "adc_bits": 8.0}}
+
+        txt = generate_text_report(dev_info, pdata, bdata, ls_sum, rs_sum, trigs, lang="RU")
+        self.assertIn("Точный ноль", txt)
+        self.assertIn("Точный круг", txt)
+        self.assertIn("1.4", txt)
+        self.assertIn("Зона ухода нуля", txt)
+        self.assertIn("<15мс", txt)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pdf_path = os.path.join(tmpdir, "anomalies_charts.pdf")
+            ok = generate_pdf_report(pdf_path, dev_info, pdata, bdata, ls_sum, rs_sum, trigs, lang="RU")
+            self.assertTrue(ok)
+            self.assertGreater(os.path.getsize(pdf_path), 10000)
+
+    def test_stage_isolated_reset_and_anomalies_table_colors(self):
+        """Verifies Reset clears only the active stage and snapback table shows <=6% tol with green/yellow/red colors."""
+        from src.ui.widgets.stick_widget import StickWidget
+        from src.ui.widgets.stick_anomalies_widget import StickAnomaliesWidget
+        from src.i18n import i18n
+
+        i18n.set_language("RU")
+        ls = StickAnalyzer("LS")
+        rs = StickAnalyzer("RS")
+        sw = StickWidget(ls)
+
+        # Populate Stage 1, 2, 3, 4 flags
+        ls.center_tested = True
+        ls.center_drift_pct = 2.1
+        ls.circularity_tested = True
+        ls.circularity_error_pct = 4.5
+        ls.jitter_tested = True
+        ls.peak_jitter_pct = 0.5
+        ls.snapback_tested = True
+        ls.total_flicks = 6
+        ls.total_flicks_x = 6
+        ls.peak_snapback_x_pct = 12.0
+
+        # Reset ONLY Stage 4 (Snapback) -> Stages 1..3 remain tested!
+        sw.set_stage(4)
+        sw.reset_data()
+        self.assertFalse(ls.snapback_tested)
+        self.assertEqual(ls.total_flicks, 0)
+        self.assertTrue(ls.center_tested)
+        self.assertTrue(ls.circularity_tested)
+        self.assertTrue(ls.jitter_tested)
+
+        # Reset ONLY Stage 2 (Circularity) -> Stages 1 and 3 remain tested!
+        sw.set_stage(2)
+        sw.reset_data()
+        self.assertFalse(ls.circularity_tested)
+        self.assertTrue(ls.center_tested)
+        self.assertTrue(ls.jitter_tested)
+
+        # Check StickAnomaliesWidget snapback tolerance and green/yellow/red colors
+        aw = StickAnomaliesWidget(ls, rs)
+        self.assertEqual(aw.table.item(5, 3).text(), "≤ 6%")
+        self.assertEqual(aw.table.item(6, 3).text(), "≤ 6%")
+
+        ls.snapback_tested = True
+        ls.peak_snapback_x_pct = 4.0   # <= 6% -> green
+        ls.peak_snapback_y_pct = 12.0  # 6..18% -> yellow
+        rs.snapback_tested = True
+        rs.peak_snapback_x_pct = 22.0  # > 18% -> red
+        aw.update_table()
+
+        self.assertEqual(aw.table.item(5, 1).foreground().color().name().lower(), "#10b981")
+        self.assertEqual(aw.table.item(6, 1).foreground().color().name().lower(), "#f59e0b")
+        self.assertEqual(aw.table.item(5, 2).foreground().color().name().lower(), "#ef4444")
+
+        # Check DualSense button definitions: BTN_NORTH (0x133) == Triangle, BTN_WEST (0x134) == Square
+        from src.core.profiles import get_button_info
+        from src.core.constants import BTN_NORTH, BTN_WEST
+        lbl_north, _ = get_button_info("dualsense", BTN_NORTH)
+        lbl_west, _ = get_button_info("dualsense", BTN_WEST)
+        self.assertIn("Triangle", lbl_north)
+        self.assertIn("Square", lbl_west)
+
+        # Check Chromium-style bottom save status bar in ReportWidget
+        from src.ui.main_window import MainWindow
+        win = MainWindow()
+        rw = win.w_report
+        self.assertTrue(rw.save_bar.isHidden())
+        rw._show_saved_bar("/tmp/my_report.txt")
+        self.assertFalse(rw.save_bar.isHidden())
+        self.assertIn("my_report.txt", rw.btn_open_file.text())
+        rw.btn_close_bar.click()
+        self.assertTrue(rw.save_bar.isHidden())
+        win.close()
 
 
 if __name__ == "__main__":

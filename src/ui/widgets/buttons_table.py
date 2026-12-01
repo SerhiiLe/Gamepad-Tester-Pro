@@ -1,7 +1,7 @@
 """
 Buttons & Contact Chatter Table Widget
 Displays button descriptor index, mapped name, state, press count,
-and flags contact chatter violations (< 7 ms).
+and flags contact chatter violations (< 15 ms).
 """
 
 from PySide6.QtWidgets import (
@@ -159,5 +159,8 @@ class ButtonsTableWidget(QWidget):
         if len(self.analyzer.all_chatter_events) > self._last_logged_chatter_count:
             new_events = self.analyzer.all_chatter_events[self._last_logged_chatter_count:]
             for ev in new_events:
-                self.txt_log.append(f"⚠️ [CHATTER] '{ev.button_name}' (0x{ev.button_code:03X}): {ev.transition} @ {ev.delta_ms:.2f} ms (< 7.0 ms)!")
+                self.txt_log.append(
+                    f"⚠️ [CHATTER] '{ev.button_name}' (0x{ev.button_code:03X}): "
+                    f"{ev.transition} @ {ev.delta_ms:.2f} ms (< {self.analyzer.CHATTER_THRESHOLD_MS:.1f} ms)!"
+                )
             self._last_logged_chatter_count = len(self.analyzer.all_chatter_events)

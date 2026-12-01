@@ -39,6 +39,8 @@ TRANSLATIONS = {
 
     "hint_free": "💡 Свободный ход (замер АЦП)",
     "hint_center": "🎯 Отпустите стик в центр",
+    "hint_center_settling": "⏳ Стабилизация стика...",
+    "hint_center_measuring": "🎯 Замер дрейфа нуля: {pct}%",
     "hint_center_done": "✅ Тест пройден (дрейф: {drift:.1f}%)",
     "hint_circle": "🔄 Опишите полный круг по упору",
     "hint_circle_done": "✅ Тест пройден (ошибка: {circ:.1f}%)",
@@ -84,6 +86,7 @@ TRANSLATIONS = {
     "cell_not_tested": "Не тестир.",
     "cell_waiting_tests": "Ожидание тестов",
     "cell_pass": "✅ НОРМА",
+    "cell_acceptable": "🟡 ДОПУСТИМО",
     "cell_defect": "⚠️ ДЕФЕКТ",
 
     # Row definitions (name, tol, tooltip)
@@ -108,16 +111,16 @@ TRANSLATIONS = {
     "anom_row4_tip": "<b>Амплитуда шума и дрожания по оси Y:</b><br>Флуктуации сигнала датчика Холла или износ резистивной дорожки Y при удержании стика.<br><i>Допуск:</i> менее 1.50%.<br><i>Замеряется в:</i> Этап 3 (Попадите в кружки).",
 
     "anom_row5_name": "Snapback (Ось X)",
-    "anom_row5_tol": "< 5.0%",
-    "anom_row5_tip": "<b>Амплитуда отскока по горизонтали (Snapback X):</b><br>Пролёт нуля вправо/влево при резком отпускании горизонтального упора.<br><i>Допуск:</i> менее 5.0%.<br><i>Замеряется в:</i> Этап 4 (Snapback).",
+    "anom_row5_tol": "≤ 6%",
+    "anom_row5_tip": "<b>Амплитуда отскока по горизонтали (Snapback X):</b><br>Пролёт нуля вправо/влево при резком отпускании горизонтального упора.<br><i>Оценка:</i> до 6.0% — хорошо, до 18.0% — допустимо, более 18.0% — дефект.<br><i>Замеряется в:</i> Этап 4 (Snapback).",
 
     "anom_row6_name": "Snapback (Ось Y)",
-    "anom_row6_tol": "< 5.0%",
-    "anom_row6_tip": "<b>Амплитуда отскока по вертикали (Snapback Y):</b><br>Пролёт нуля вверх/вниз при резком отпускании вертикального упора.<br><i>Допуск:</i> менее 5.0%.<br><i>Замеряется в:</i> Этап 4 (Snapback).",
+    "anom_row6_tol": "≤ 6%",
+    "anom_row6_tip": "<b>Амплитуда отскока по вертикали (Snapback Y):</b><br>Пролёт нуля вверх/вниз при резком отпускании вертикального упора.<br><i>Оценка:</i> до 6.0% — хорошо, до 18.0% — допустимо, более 18.0% — дефект.<br><i>Замеряется в:</i> Этап 4 (Snapback).",
 
     "anom_row7_name": "Вероятность отскока",
-    "anom_row7_tol": "< 10.0%",
-    "anom_row7_tip": "<b>Вероятность отскока (Snapback Rate):</b><br>Доля резких сбросов стика, приведших к паразитному перелёту нуля (> 5.0%).<br><i>Допуск:</i> до 10.0% (норма: 0%).",
+    "anom_row7_tol": "пик ≤ 18%",
+    "anom_row7_tip": "<b>Вероятность отскока (Snapback Rate):</b><br>Доля резких сбросов стика, приведших к перелёту нуля (> 6.0%).<br><i>Критерий:</i> амплитуда до 6% — хорошо, до 18% — допустимо, выше 18% — дефект.",
 
     "anom_row8_name": "Итоговый вердикт",
     "anom_row8_tol": "—",
@@ -141,7 +144,7 @@ TRANSLATIONS = {
     "col_btn_presses": "Нажатий",
     "col_btn_chatter": "Дребезг",
     "col_btn_min_dt": "Мин. интервал",
-    "chatter_log_title": "<b>Журнал событий дребезга (Ложные / повторные срабатывания &lt; 7 мс):</b>",
+    "chatter_log_title": "<b>Журнал событий дребезга (Ложные / повторные срабатывания &lt; 15 мс):</b>",
 
     "state_pressed": "Нажата",
     "state_released": "Отпущена",
@@ -164,6 +167,8 @@ TRANSLATIONS = {
     "polling_dedup": "Отсечено дублей:",
     "polling_drops_excluded": "Потери исключены",
     "polling_drops": "Потерь:",
+    "polling_drops_seq": "Потерь (seq):",
+    "polling_drops_no_seq": "Потери: н/д (нет seq)",
     "polling_note": "ℹ️ <b>Стабильность шины:</b> Вращайте стики по кругу для замера частоты. Для проводных геймпадов отсечение одинаковых пакетов драйвером Linux является штатным (не потеря кадров). Осциллограф отображает выровненный интервал шины и реальный аппаратный джиттер.",
 
     # -------------------------------------------------------------------------
@@ -276,6 +281,11 @@ TRANSLATIONS = {
     "txt_export_success": "Текстовый отчёт успешно сохранён в файл:\n{path}",
     "pdf_export_error": "Ошибка при формировании PDF-отчёта:\n{err}",
     "report_copied_notice": "Отчёт успешно скопирован в буфер обмена!",
+    "file_saved_bar_fmt": "✅ Файл {filename} сохранён",
+    "btn_open_folder": "📂 Открыть папку",
+    "btn_close_bar": "✕",
+    "tip_open_saved_file": "Открыть файл: {path}",
+    "tip_close_bar": "Закрыть панель",
 
     # Report Sections & Fields
     "pdf_doc_title": "🎮 Паспорт технического состояния геймпада",
@@ -304,9 +314,13 @@ TRANSLATIONS = {
     "node_triggers": "Триггеры (Курки)",
 
     "polling_line_pdf": "Частота: <b>{hz} Гц</b> (номинал ~{target_hz} Гц) | Джиттер: <b>{jitter} мс</b><br/>Тип: {conn} | {drops} | Отсечено дублей ядра: {dedup}",
-    "buttons_line_pdf_pass": "Проверено: {total} | Дребезг (&lt; 7 мс): <b>0</b> (не выявлен)",
-    "buttons_line_pdf_fail": "Проверено: {total} | Дребезг (&lt; 7 мс): <b>{chatter}</b><br/><font color='#DC2626'>⚠️ <b>Кнопки с дребезгом:</b> {buttons}</font>",
-    "stick_line_pdf": "Ошибка круга: <b>{circ:.1f}%</b>{bezel} | Шум: <b>{jitter:.2f}%</b><br/>Snapback X: <b>{rate_x:.0f}%</b> ({flicks_x}/{total_x}, вылет {reach_x:.1f}%) | Snapback Y: <b>{rate_y:.0f}%</b> ({flicks_y}/{total_y}, вылет {reach_y:.1f}%)",
+    "buttons_line_pdf_pass": "Проверено: {total} | Дребезг (&lt; 15 мс): <b>0</b> (не выявлен)",
+    "buttons_line_pdf_fail": "Проверено: {total} | Дребезг (&lt; 15 мс): <b>{chatter}</b><br/><font color='#DC2626'>⚠️ <b>Кнопки с дребезгом:</b> {buttons}</font>",
+    "stick_line_pdf": "Ошибка круга: <b>{circ:.1f}%</b>{bezel} | Шум: <b>{jitter:.2f}%</b>{center_line}<br/>Snapback X: <b>{rate_x:.0f}%</b> ({flicks_x}/{total_x}, вылет {reach_x:.1f}%) | Snapback Y: <b>{rate_y:.0f}%</b> ({flicks_y}/{total_y}, вылет {reach_y:.1f}%)",
+    "stick_acceptable": "Допустимо",
+    "sec_anomalies_pdf": "Диагностика аномалий и графики геометрии / зоны нуля",
+    "chart_circ_title": "Отклонение геометрии по кругу (LS / RS)",
+    "chart_zero_title": "Зона устойчивого ухода нуля (LS / RS)",
 
     "pdf_footer_note": "Отчёт сформирован программным комплексом Gamepad Tester Pro. Предназначен для контроля качества, ремонта и верификации датчиков Холла, потенциометров и аппаратных платформ.",
 

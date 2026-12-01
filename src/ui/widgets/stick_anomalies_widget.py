@@ -172,38 +172,38 @@ class StickAnomaliesWidget(QWidget):
         else:
             self._set_cell(4, 2, not_tested, is_muted=True)
 
-        # 5. Snapback X
+        # 5. Snapback X (<=6% good, <=18% acceptable, >18% defect)
         if ls.snapback_tested:
-            self._set_cell(5, 1, f"{ls.peak_snapback_x_pct:.1f}%", is_bad=(ls.peak_snapback_x_pct > 8.0), is_warn=(ls.peak_snapback_x_pct > 5.0))
+            self._set_cell(5, 1, f"{ls.peak_snapback_x_pct:.1f}%", is_bad=(ls.peak_snapback_x_pct > 18.0), is_warn=(ls.peak_snapback_x_pct > 6.0))
         else:
             self._set_cell(5, 1, not_tested, is_muted=True)
 
         if rs.snapback_tested:
-            self._set_cell(5, 2, f"{rs.peak_snapback_x_pct:.1f}%", is_bad=(rs.peak_snapback_x_pct > 8.0), is_warn=(rs.peak_snapback_x_pct > 5.0))
+            self._set_cell(5, 2, f"{rs.peak_snapback_x_pct:.1f}%", is_bad=(rs.peak_snapback_x_pct > 18.0), is_warn=(rs.peak_snapback_x_pct > 6.0))
         else:
             self._set_cell(5, 2, not_tested, is_muted=True)
 
-        # 6. Snapback Y
+        # 6. Snapback Y (<=6% good, <=18% acceptable, >18% defect)
         if ls.snapback_tested:
-            self._set_cell(6, 1, f"{ls.peak_snapback_y_pct:.1f}%", is_bad=(ls.peak_snapback_y_pct > 8.0), is_warn=(ls.peak_snapback_y_pct > 5.0))
+            self._set_cell(6, 1, f"{ls.peak_snapback_y_pct:.1f}%", is_bad=(ls.peak_snapback_y_pct > 18.0), is_warn=(ls.peak_snapback_y_pct > 6.0))
         else:
             self._set_cell(6, 1, not_tested, is_muted=True)
 
         if rs.snapback_tested:
-            self._set_cell(6, 2, f"{rs.peak_snapback_y_pct:.1f}%", is_bad=(rs.peak_snapback_y_pct > 8.0), is_warn=(rs.peak_snapback_y_pct > 5.0))
+            self._set_cell(6, 2, f"{rs.peak_snapback_y_pct:.1f}%", is_bad=(rs.peak_snapback_y_pct > 18.0), is_warn=(rs.peak_snapback_y_pct > 6.0))
         else:
             self._set_cell(6, 2, not_tested, is_muted=True)
 
         # 7. Snapback Rate (%)
         if ls.snapback_tested and ls.total_flicks > 0:
             rate_str = f"{ls.snapback_rate_pct:.0f}% (X:{ls.snapback_rate_x_pct:.0f}% Y:{ls.snapback_rate_y_pct:.0f}%)"
-            self._set_cell(7, 1, rate_str, is_bad=(ls.snapback_rate_pct > 20.0), is_warn=(ls.snapback_rate_pct > 0.0))
+            self._set_cell(7, 1, rate_str, is_bad=(ls.peak_snapback_pct > 18.0), is_warn=(ls.snapback_rate_pct > 0.0))
         else:
             self._set_cell(7, 1, not_tested, is_muted=True)
 
         if rs.snapback_tested and rs.total_flicks > 0:
             rate_str = f"{rs.snapback_rate_pct:.0f}% (X:{rs.snapback_rate_x_pct:.0f}% Y:{rs.snapback_rate_y_pct:.0f}%)"
-            self._set_cell(7, 2, rate_str, is_bad=(rs.snapback_rate_pct > 20.0), is_warn=(rs.snapback_rate_pct > 0.0))
+            self._set_cell(7, 2, rate_str, is_bad=(rs.peak_snapback_pct > 18.0), is_warn=(rs.snapback_rate_pct > 0.0))
         else:
             self._set_cell(7, 2, not_tested, is_muted=True)
 
@@ -213,6 +213,7 @@ class StickAnomaliesWidget(QWidget):
 
         waiting_tests = tr("cell_waiting_tests")
         pass_str = tr("cell_pass")
+        accept_str = tr("cell_acceptable")
         defect_str = tr("cell_defect")
 
         if not any_ls:
@@ -220,22 +221,26 @@ class StickAnomaliesWidget(QWidget):
         else:
             ls_bad = (
                 (ls.center_tested and (ls.center_drift_x_pct > 5.0 or ls.center_drift_y_pct > 5.0)) or
-                (ls.circularity_tested and ls.circularity_error_pct > 12.0) or
+                (ls.circularity_tested and ls.circularity_error_pct > 12.0 and ls.max_radial_reach < 1.25) or
                 (ls.jitter_tested and (ls.peak_jitter_x_pct > 1.8 or ls.peak_jitter_y_pct > 1.8)) or
-                (ls.snapback_tested and len(ls.snapback_events) > 0)
+                (ls.snapback_tested and ls.peak_snapback_pct > 18.0)
             )
-            self._set_cell(8, 1, defect_str if ls_bad else pass_str, is_bad=ls_bad, is_bold=True)
+            ls_warn = (not ls_bad) and (ls.snapback_tested and ls.peak_snapback_pct > 6.0)
+            lbl = defect_str if ls_bad else (accept_str if ls_warn else pass_str)
+            self._set_cell(8, 1, lbl, is_bad=ls_bad, is_warn=ls_warn, is_bold=True)
 
         if not any_rs:
             self._set_cell(8, 2, waiting_tests, is_muted=True)
         else:
             rs_bad = (
                 (rs.center_tested and (rs.center_drift_x_pct > 5.0 or rs.center_drift_y_pct > 5.0)) or
-                (rs.circularity_tested and rs.circularity_error_pct > 12.0) or
+                (rs.circularity_tested and rs.circularity_error_pct > 12.0 and rs.max_radial_reach < 1.25) or
                 (rs.jitter_tested and (rs.peak_jitter_x_pct > 1.8 or rs.peak_jitter_y_pct > 1.8)) or
-                (rs.snapback_tested and len(rs.snapback_events) > 0)
+                (rs.snapback_tested and rs.peak_snapback_pct > 18.0)
             )
-            self._set_cell(8, 2, defect_str if rs_bad else pass_str, is_bad=rs_bad, is_bold=True)
+            rs_warn = (not rs_bad) and (rs.snapback_tested and rs.peak_snapback_pct > 6.0)
+            lbl = defect_str if rs_bad else (accept_str if rs_warn else pass_str)
+            self._set_cell(8, 2, lbl, is_bad=rs_bad, is_warn=rs_warn, is_bold=True)
 
     def _set_cell(self, row: int, col: int, text: str, is_bad: bool = False, is_warn: bool = False, is_bold: bool = False, is_muted: bool = False):
         item = self.table.item(row, col)

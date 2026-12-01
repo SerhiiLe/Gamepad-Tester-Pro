@@ -19,7 +19,7 @@ TRANSLATIONS = {
 
     # Tabs
     "tab_sticks": "🎯 Sticks & Triggers",
-    "tab_buttons": "🔘 Buttons & Chatter (<7ms)",
+    "tab_buttons": "🔘 Buttons & Chatter (<15ms)",
     "tab_polling": "⚡ Polling Rate (Hz)",
     "tab_feedback": "📳 Rumble & LEDs",
     "tab_touchpad_gyro": "🧭 Touchpad & Gyro",
@@ -39,6 +39,8 @@ TRANSLATIONS = {
 
     "hint_free": "💡 Free run (ADC measurement)",
     "hint_center": "🎯 Release stick to center",
+    "hint_center_settling": "⏳ Settling stick...",
+    "hint_center_measuring": "🎯 Measuring zero drift: {pct}%",
     "hint_center_done": "✅ Test passed (drift: {drift:.1f}%)",
     "hint_circle": "🔄 Rotate stick along outer border",
     "hint_circle_done": "✅ Test passed (error: {circ:.1f}%)",
@@ -84,6 +86,7 @@ TRANSLATIONS = {
     "cell_not_tested": "Not tested",
     "cell_waiting_tests": "Waiting for tests",
     "cell_pass": "✅ PASS",
+    "cell_acceptable": "🟡 ACCEPTABLE",
     "cell_defect": "⚠️ DEFECT",
 
     # Row definitions (name, tol, tooltip)
@@ -108,16 +111,16 @@ TRANSLATIONS = {
     "anom_row4_tip": "<b>Noise & jitter amplitude along axis Y:</b><br>Hall sensor fluctuations or potentiometer Y resistive wear when holding stick.<br><i>Tolerance:</i> under 1.50%.<br><i>Measured in:</i> Stage 3 (Target Hold).",
 
     "anom_row5_name": "Snapback (Axis X)",
-    "anom_row5_tol": "< 5.0%",
-    "anom_row5_tip": "<b>Horizontal Snapback Amplitude (Axis X):</b><br>Zero overshoot left/right when rapidly releasing horizontal deflection.<br><i>Tolerance:</i> under 5.0%.<br><i>Measured in:</i> Stage 4 (Snapback).",
+    "anom_row5_tol": "≤ 6%",
+    "anom_row5_tip": "<b>Horizontal Snapback Amplitude (Axis X):</b><br>Zero overshoot left/right when rapidly releasing horizontal deflection.<br><i>Grading:</i> ≤ 6.0% good, ≤ 18.0% acceptable, &gt; 18.0% defect.<br><i>Measured in:</i> Stage 4 (Snapback).",
 
     "anom_row6_name": "Snapback (Axis Y)",
-    "anom_row6_tol": "< 5.0%",
-    "anom_row6_tip": "<b>Vertical Snapback Amplitude (Axis Y):</b><br>Zero overshoot up/down when rapidly releasing vertical deflection.<br><i>Tolerance:</i> under 5.0%.<br><i>Measured in:</i> Stage 4 (Snapback).",
+    "anom_row6_tol": "≤ 6%",
+    "anom_row6_tip": "<b>Vertical Snapback Amplitude (Axis Y):</b><br>Zero overshoot up/down when rapidly releasing vertical deflection.<br><i>Grading:</i> ≤ 6.0% good, ≤ 18.0% acceptable, &gt; 18.0% defect.<br><i>Measured in:</i> Stage 4 (Snapback).",
 
     "anom_row7_name": "Snapback Rate",
-    "anom_row7_tol": "< 10.0%",
-    "anom_row7_tip": "<b>Snapback Rate:</b><br>Percentage of quick stick flicks that caused parasitic zero overshoot (> 5.0%).<br><i>Tolerance:</i> up to 10.0% (normal: 0%).",
+    "anom_row7_tol": "peak ≤ 18%",
+    "anom_row7_tip": "<b>Snapback Rate:</b><br>Percentage of quick stick flicks causing zero overshoot (&gt; 6.0%).<br><i>Grading:</i> ≤ 6% good, ≤ 18% acceptable, &gt; 18% defect.",
 
     "anom_row8_name": "Overall Verdict",
     "anom_row8_tol": "—",
@@ -141,7 +144,7 @@ TRANSLATIONS = {
     "col_btn_presses": "Presses",
     "col_btn_chatter": "Chatter",
     "col_btn_min_dt": "Min Interval",
-    "chatter_log_title": "<b>Chatter Event Log (False / Repeated triggers &lt; 7 ms):</b>",
+    "chatter_log_title": "<b>Chatter Event Log (False / Repeated triggers &lt; 15 ms):</b>",
 
     "state_pressed": "Pressed",
     "state_released": "Released",
@@ -164,6 +167,8 @@ TRANSLATIONS = {
     "polling_dedup": "Deduped:",
     "polling_drops_excluded": "Drops excluded",
     "polling_drops": "Drops:",
+    "polling_drops_seq": "Drops (seq):",
+    "polling_drops_no_seq": "Drops: N/A (no seq)",
     "polling_note": "ℹ️ <b>Bus Stability:</b> Rotate sticks in circles to measure active polling frequency. For wired gamepads, OS kernel packet deduplication is normal (not frame drop). Oscilloscope shows aligned bus intervals and true hardware jitter.",
 
     # -------------------------------------------------------------------------
@@ -275,6 +280,11 @@ TRANSLATIONS = {
     "txt_export_success": "Text report successfully saved to file:\n{path}",
     "pdf_export_error": "Error generating PDF report:\n{err}",
     "report_copied_notice": "Report successfully copied to clipboard!",
+    "file_saved_bar_fmt": "✅ File {filename} saved",
+    "btn_open_folder": "📂 Open folder",
+    "btn_close_bar": "✕",
+    "tip_open_saved_file": "Open file: {path}",
+    "tip_close_bar": "Close bar",
 
     # Report Sections & Fields
     "pdf_doc_title": "🎮 Gamepad Technical Condition Passport",
@@ -303,9 +313,13 @@ TRANSLATIONS = {
     "node_triggers": "Triggers",
 
     "polling_line_pdf": "Rate: <b>{hz} Hz</b> (nominal ~{target_hz} Hz) | Jitter: <b>{jitter} ms</b><br/>Type: {conn} | {drops} | Kernel deduped: {dedup}",
-    "buttons_line_pdf_pass": "Tested: {total} | Chatter (&lt; 7 ms): <b>0</b> (None detected)",
-    "buttons_line_pdf_fail": "Tested: {total} | Chatter (&lt; 7 ms): <b>{chatter}</b><br/><font color='#DC2626'>⚠️ <b>Chattering buttons:</b> {buttons}</font>",
-    "stick_line_pdf": "Circularity error: <b>{circ:.1f}%</b>{bezel} | Noise: <b>{jitter:.2f}%</b><br/>Snapback X: <b>{rate_x:.0f}%</b> ({flicks_x}/{total_x}, overshoot {reach_x:.1f}%) | Snapback Y: <b>{rate_y:.0f}%</b> ({flicks_y}/{total_y}, overshoot {reach_y:.1f}%)",
+    "buttons_line_pdf_pass": "Tested: {total} | Chatter (&lt; 15 ms): <b>0</b> (None detected)",
+    "buttons_line_pdf_fail": "Tested: {total} | Chatter (&lt; 15 ms): <b>{chatter}</b><br/><font color='#DC2626'>⚠️ <b>Chattering buttons:</b> {buttons}</font>",
+    "stick_line_pdf": "Circularity error: <b>{circ:.1f}%</b>{bezel} | Noise: <b>{jitter:.2f}%</b>{center_line}<br/>Snapback X: <b>{rate_x:.0f}%</b> ({flicks_x}/{total_x}, overshoot {reach_x:.1f}%) | Snapback Y: <b>{rate_y:.0f}%</b> ({flicks_y}/{total_y}, overshoot {reach_y:.1f}%)",
+    "stick_acceptable": "Acceptable",
+    "sec_anomalies_pdf": "Anomalies & Circularity / Zero-Drift Charts",
+    "chart_circ_title": "Circularity Geometry Deviation (LS / RS)",
+    "chart_zero_title": "Stable Zero-Drift Zone (LS / RS)",
 
     "pdf_footer_note": "Report generated by Gamepad Tester Pro diagnostic software. Designed for quality inspection, hardware repair, and verification of Hall effect sensors, potentiometers, and controller platforms.",
 

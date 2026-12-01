@@ -163,6 +163,17 @@ def extract_visible_arc_segments(
     return segments
 
 
+def _flip_pitch_yaw_matrix(
+    R: Tuple[Tuple[float, float, float], ...]
+) -> Tuple[Tuple[float, float, float], ...]:
+    """Inverts displayed Pitch (X) and Yaw (Y) signs in SO(3) while preserving Roll (Z)."""
+    return (
+        (R[0][0], R[0][1], -R[0][2]),
+        (R[1][0], R[1][1], -R[1][2]),
+        (-R[2][0], -R[2][1], R[2][2]),
+    )
+
+
 class GyroWireframeCanvas(QWidget):
     """
     Wireframe sphere visualization for gyroscope orientation:
@@ -201,7 +212,7 @@ class GyroWireframeCanvas(QWidget):
         radius = max(40.0, min(w, h) / 2.0 - 16.0)
 
         snap = self.analyzer.get_snapshot()
-        R = snap["rot_matrix"]
+        R = _flip_pitch_yaw_matrix(snap["rot_matrix"])
 
         # 1. Outer wireframe sphere silhouette
         p.setBrush(QBrush(QColor("#0B111E")))
@@ -515,20 +526,25 @@ class TouchpadMotionWidget(QWidget):
         snap = self.motion_analyzer.get_snapshot()
         unit_dps = tr("unit_deg_s")
 
-        self.lbl_pitch_val.setText(f"{snap['pitch_deg']:+6.1f}°  ({snap['gx_dps']:+5.1f} {unit_dps})")
-        self.lbl_yaw_val.setText(f"{snap['yaw_deg']:+6.1f}°  ({snap['gy_dps']:+5.1f} {unit_dps})")
+        pitch_disp = 0.0 if abs(snap["pitch_deg"]) < 1e-6 else -snap["pitch_deg"]
+        yaw_disp = 0.0 if abs(snap["yaw_deg"]) < 1e-6 else -snap["yaw_deg"]
+        gx_disp = 0.0 if abs(snap["gx_dps"]) < 1e-6 else -snap["gx_dps"]
+        gy_disp = 0.0 if abs(snap["gy_dps"]) < 1e-6 else -snap["gy_dps"]
+
+        self.lbl_pitch_val.setText(f"{pitch_disp:+6.1f}°  ({gx_disp:+5.1f} {unit_dps})")
+        self.lbl_yaw_val.setText(f"{yaw_disp:+6.1f}°  ({gy_disp:+5.1f} {unit_dps})")
         self.lbl_roll_val.setText(f"{snap['roll_deg']:+6.1f}°  ({snap['gz_dps']:+5.1f} {unit_dps})")
 
         self.lbl_ax_val.setText(f"{snap['shift_x_g']:+5.2f} g  ({snap['ax_g']:+5.2f} g)")
         self.lbl_ay_val.setText(f"{snap['shift_y_g']:+5.2f} g  ({snap['ay_g']:+5.2f} g)")
         self.lbl_az_val.setText(f"{snap['shift_z_g']:+5.2f} g  ({snap['az_g']:+5.2f} g)")
 
-        # 3. Time-series angle plot
+        # 3. Time-series angle plot (display Pitch and Yaw inverted to match visual axes)
         hist = snap["history"]
         if len(hist) >= 2:
             ts = [h[0] for h in hist]
-            ps = [h[1] for h in hist]
-            ys = [h[2] for h in hist]
+            ps = [-h[1] for h in hist]
+            ys = [-h[2] for h in hist]
             rs = [h[3] for h in hist]
             self.plot.set_series([
                 {"name": "Pitch (X)", "color": COLOR_AXIS_X, "width": 2.0, "xs": ts, "ys": ps},

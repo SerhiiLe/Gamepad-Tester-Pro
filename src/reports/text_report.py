@@ -7,6 +7,7 @@ Supports bilingual Russian (RU) and English (EN) generation.
 import time
 from typing import Dict, Any, Optional
 from ..analysis.authenticity import analyze_authenticity
+from .anomaly_summary import format_zero_zone, describe_stick_anomalies, stick_status_tier
 
 try:
     from ..i18n import i18n
@@ -33,12 +34,14 @@ def generate_text_report(device_info: Dict[str, Any],
 
     # Global status calculation
     issues = []
+    ls_tier = stick_status_tier(left_stick)
+    rs_tier = stick_status_tier(right_stick)
     if is_en:
         if buttons_data.get("status") != "PASS":
-            issues.append(f"Contact chatter: detected {buttons_data.get('total_chatter_events', 0)} events (< 7 ms)")
-        if left_stick.get("status") != "PASS":
+            issues.append(f"Contact chatter: detected {buttons_data.get('total_chatter_events', 0)} events (< 15 ms)")
+        if ls_tier == "DEFECT":
             issues.extend([f"Left stick: {iss}" for iss in left_stick.get("issues", [])])
-        if right_stick.get("status") != "PASS":
+        if rs_tier == "DEFECT":
             issues.extend([f"Right stick: {iss}" for iss in right_stick.get("issues", [])])
         if polling_data.get("status") != "PASS":
             issues.append("Unstable bus polling rate")
@@ -48,10 +51,10 @@ def generate_text_report(device_info: Dict[str, Any],
         global_verdict = "✅ ALL TESTS PASSED (NORMAL)" if not issues else "⚠️ DEFECTS / ANOMALIES DETECTED"
     else:
         if buttons_data.get("status") != "PASS":
-            issues.append(f"Дребезг контактов: обнаружено {buttons_data.get('total_chatter_events', 0)} событий (< 7 мс)")
-        if left_stick.get("status") != "PASS":
+            issues.append(f"Дребезг контактов: обнаружено {buttons_data.get('total_chatter_events', 0)} событий (< 15 мс)")
+        if ls_tier == "DEFECT":
             issues.extend([f"Левый стик: {iss}" for iss in left_stick.get("issues", [])])
-        if right_stick.get("status") != "PASS":
+        if rs_tier == "DEFECT":
             issues.extend([f"Правый стик: {iss}" for iss in right_stick.get("issues", [])])
         if polling_data.get("status") != "PASS":
             issues.append("Нестабильная частота опроса шины")
@@ -59,6 +62,13 @@ def generate_text_report(device_info: Dict[str, Any],
             issues.append(f"Неполная аппаратная реализация платформы ({auth.verdict})")
 
         global_verdict = "✅ ВСЕ ТЕСТЫ ПРОЙДЕНЫ (НОРМА)" if not issues else "⚠️ ОБНАРУЖЕНЫ ДЕФЕКТЫ / ОТКЛОНЕНИЯ"
+
+    ls_zero_str = format_zero_zone(left_stick, is_en)
+    rs_zero_str = format_zero_zone(right_stick, is_en)
+    anomalies_lines = (
+        describe_stick_anomalies(left_stick, "LS" if is_en else "ЛС", is_en)
+        + describe_stick_anomalies(right_stick, "RS" if is_en else "ПС", is_en)
+    )
 
     ls_gate = left_stick.get('gate_shape', '')
     is_ls_no_bezel = ("без безеля" in ls_gate.lower() or "квадрат" in ls_gate.lower() or "no bezel" in ls_gate.lower() or "square" in ls_gate.lower())
@@ -92,7 +102,7 @@ def generate_text_report(device_info: Dict[str, Any],
             "",
             "2. BUTTONS AND CONTACT CHATTER (DEBOUNCE / CHATTER)",
             f"  - Buttons Tested:         {buttons_data.get('total_buttons_tested', 0)}",
-            f"  - Chatter Events (<7ms):  {buttons_data.get('total_chatter_events', 0)}",
+            f"  - Chatter Events (<15ms): {buttons_data.get('total_chatter_events', 0)}",
         ]
         faulty = buttons_data.get("faulty_buttons", [])
         if faulty:
@@ -103,18 +113,20 @@ def generate_text_report(device_info: Dict[str, Any],
         lines.extend([
             "",
             "3. LEFT ANALOG STICK",
+            f"  - Zero Drift Zone:        {ls_zero_str}",
             f"  - Circularity Error:      {left_stick.get('circularity_error_pct', 0):.2f}%{ls_bezel_tag} (tolerance < 8.0%)",
             f"  - Max Reach:              {left_stick.get('max_reach', 0):.3f}",
             f"  - Jitter / Noise:         holding: {left_stick.get('peak_jitter_pct', 0):.2f}%, in motion: {left_stick.get('motion_jitter_pct', 0):.2f}%",
-            f"  - Snapback Axis X:        rate: {left_stick.get('snapback_rate_x_pct', 0):.0f}% ({left_stick.get('snapback_flicks_x', 0)} of {left_stick.get('total_flicks_x', 0)}), max overshoot: {left_stick.get('max_snapback_x_pct', 0):.1f}% (tolerance < 5.0%)",
-            f"  - Snapback Axis Y:        rate: {left_stick.get('snapback_rate_y_pct', 0):.0f}% ({left_stick.get('snapback_flicks_y', 0)} of {left_stick.get('total_flicks_y', 0)}), max overshoot: {left_stick.get('max_snapback_y_pct', 0):.1f}% (tolerance < 5.0%)",
+            f"  - Snapback Axis X:        rate: {left_stick.get('snapback_rate_x_pct', 0):.0f}% ({left_stick.get('snapback_flicks_x', 0)} of {left_stick.get('total_flicks_x', 0)}), max overshoot: {left_stick.get('max_snapback_x_pct', 0):.1f}% (<=6% good, <=18% ok, >18% defect)",
+            f"  - Snapback Axis Y:        rate: {left_stick.get('snapback_rate_y_pct', 0):.0f}% ({left_stick.get('snapback_flicks_y', 0)} of {left_stick.get('total_flicks_y', 0)}), max overshoot: {left_stick.get('max_snapback_y_pct', 0):.1f}% (<=6% good, <=18% ok, >18% defect)",
             "",
             "4. RIGHT ANALOG STICK",
+            f"  - Zero Drift Zone:        {rs_zero_str}",
             f"  - Circularity Error:      {right_stick.get('circularity_error_pct', 0):.2f}%{rs_bezel_tag} (tolerance < 8.0%)",
             f"  - Max Reach:              {right_stick.get('max_reach', 0):.3f}",
             f"  - Jitter / Noise:         holding: {right_stick.get('peak_jitter_pct', 0):.2f}%, in motion: {right_stick.get('motion_jitter_pct', 0):.2f}%",
-            f"  - Snapback Axis X:        rate: {right_stick.get('snapback_rate_x_pct', 0):.0f}% ({right_stick.get('snapback_flicks_x', 0)} of {right_stick.get('total_flicks_x', 0)}), max overshoot: {right_stick.get('max_snapback_x_pct', 0):.1f}% (tolerance < 5.0%)",
-            f"  - Snapback Axis Y:        rate: {right_stick.get('snapback_rate_y_pct', 0):.0f}% ({right_stick.get('snapback_flicks_y', 0)} of {right_stick.get('total_flicks_y', 0)}), max overshoot: {right_stick.get('max_snapback_y_pct', 0):.1f}% (tolerance < 5.0%)",
+            f"  - Snapback Axis X:        rate: {right_stick.get('snapback_rate_x_pct', 0):.0f}% ({right_stick.get('snapback_flicks_x', 0)} of {right_stick.get('total_flicks_x', 0)}), max overshoot: {right_stick.get('max_snapback_x_pct', 0):.1f}% (<=6% good, <=18% ok, >18% defect)",
+            f"  - Snapback Axis Y:        rate: {right_stick.get('snapback_rate_y_pct', 0):.0f}% ({right_stick.get('snapback_flicks_y', 0)} of {right_stick.get('total_flicks_y', 0)}), max overshoot: {right_stick.get('max_snapback_y_pct', 0):.1f}% (<=6% good, <=18% ok, >18% defect)",
             "",
             "5. ANALOG TRIGGERS",
         ])
@@ -131,11 +143,17 @@ def generate_text_report(device_info: Dict[str, Any],
             f"  - Actually Detected:          {auth.actual_spec}",
             f"  - Authenticity Verdict:       {auth.verdict}",
             f"  - Expert Conclusion:          {auth.comment}",
+            "",
+            "7. ANOMALOUS BEHAVIOR & FIRMWARE SIGNATURES",
         ])
+        if anomalies_lines:
+            lines.extend([f"  * {a}" for a in anomalies_lines])
+        else:
+            lines.append("  - No behavioral anomalies detected (standard physical mechanics)")
         if issues:
             lines.extend([
                 "",
-                "7. DETECTED DEFECTS AND RECOMMENDATIONS:",
+                "8. DETECTED DEFECTS AND RECOMMENDATIONS:",
                 *[f"  * {iss}" for iss in issues]
             ])
     else:
@@ -162,7 +180,7 @@ def generate_text_report(device_info: Dict[str, Any],
             "",
             "2. КНОПКИ И ДРЕБЕЗГ КОНТАКТОВ (DEBOUNCE / CHATTER)",
             f"  - Проверено кнопок:       {buttons_data.get('total_buttons_tested', 0)}",
-            f"  - Событий дребезга (<7мс):{buttons_data.get('total_chatter_events', 0)}",
+            f"  - Событий дребезга (<15мс):{buttons_data.get('total_chatter_events', 0)}",
         ]
         faulty = buttons_data.get("faulty_buttons", [])
         if faulty:
@@ -173,18 +191,20 @@ def generate_text_report(device_info: Dict[str, Any],
         lines.extend([
             "",
             "3. ЛЕВЫЙ АНАЛОГОВЫЙ СТИК",
+            f"  - Зона ухода нуля:        {ls_zero_str}",
             f"  - Ошибка геометрии:       {left_stick.get('circularity_error_pct', 0):.2f}%{ls_bezel_tag} (допуск < 8.0%)",
             f"  - Максимальный вылет:     {left_stick.get('max_reach', 0):.3f}",
             f"  - Джиттер / Шум:          удержание: {left_stick.get('peak_jitter_pct', 0):.2f}%, в движении: {left_stick.get('motion_jitter_pct', 0):.2f}%",
-            f"  - Snapback по оси X:      вероятность: {left_stick.get('snapback_rate_x_pct', 0):.0f}% ({left_stick.get('snapback_flicks_x', 0)} из {left_stick.get('total_flicks_x', 0)}), макс. вылет: {left_stick.get('max_snapback_x_pct', 0):.1f}% (допуск < 5.0%)",
-            f"  - Snapback по оси Y:      вероятность: {left_stick.get('snapback_rate_y_pct', 0):.0f}% ({left_stick.get('snapback_flicks_y', 0)} из {left_stick.get('total_flicks_y', 0)}), макс. вылет: {left_stick.get('max_snapback_y_pct', 0):.1f}% (допуск < 5.0%)",
+            f"  - Snapback по оси X:      вероятность: {left_stick.get('snapback_rate_x_pct', 0):.0f}% ({left_stick.get('snapback_flicks_x', 0)} из {left_stick.get('total_flicks_x', 0)}), макс. вылет: {left_stick.get('max_snapback_x_pct', 0):.1f}% (≤6% хорошо, ≤18% доп., >18% дефект)",
+            f"  - Snapback по оси Y:      вероятность: {left_stick.get('snapback_rate_y_pct', 0):.0f}% ({left_stick.get('snapback_flicks_y', 0)} из {left_stick.get('total_flicks_y', 0)}), макс. вылет: {left_stick.get('max_snapback_y_pct', 0):.1f}% (≤6% хорошо, ≤18% доп., >18% дефект)",
             "",
             "4. ПРАВЫЙ АНАЛОГОВЫЙ СТИК",
+            f"  - Зона ухода нуля:        {rs_zero_str}",
             f"  - Ошибка геометрии:       {right_stick.get('circularity_error_pct', 0):.2f}%{rs_bezel_tag} (допуск < 8.0%)",
             f"  - Максимальный вылет:     {right_stick.get('max_reach', 0):.3f}",
             f"  - Джиттер / Шум:          удержание: {right_stick.get('peak_jitter_pct', 0):.2f}%, в движении: {right_stick.get('motion_jitter_pct', 0):.2f}%",
-            f"  - Snapback по оси X:      вероятность: {right_stick.get('snapback_rate_x_pct', 0):.0f}% ({right_stick.get('snapback_flicks_x', 0)} из {right_stick.get('total_flicks_x', 0)}), макс. вылет: {right_stick.get('max_snapback_x_pct', 0):.1f}% (допуск < 5.0%)",
-            f"  - Snapback по оси Y:      вероятность: {right_stick.get('snapback_rate_y_pct', 0):.0f}% ({right_stick.get('snapback_flicks_y', 0)} из {right_stick.get('total_flicks_y', 0)}), макс. вылет: {right_stick.get('max_snapback_y_pct', 0):.1f}% (допуск < 5.0%)",
+            f"  - Snapback по оси X:      вероятность: {right_stick.get('snapback_rate_x_pct', 0):.0f}% ({right_stick.get('snapback_flicks_x', 0)} из {right_stick.get('total_flicks_x', 0)}), макс. вылет: {right_stick.get('max_snapback_x_pct', 0):.1f}% (≤6% хорошо, ≤18% доп., >18% дефект)",
+            f"  - Snapback по оси Y:      вероятность: {right_stick.get('snapback_rate_y_pct', 0):.0f}% ({right_stick.get('snapback_flicks_y', 0)} из {right_stick.get('total_flicks_y', 0)}), макс. вылет: {right_stick.get('max_snapback_y_pct', 0):.1f}% (≤6% хорошо, ≤18% доп., >18% дефект)",
             "",
             "5. АНАЛОГОВЫЕ ТРИГГЕРЫ (КУРКИ)",
         ])
@@ -201,11 +221,17 @@ def generate_text_report(device_info: Dict[str, Any],
             f"  - Фактически обнаружено:      {auth.actual_spec}",
             f"  - Заключение о подлинности:   {auth.verdict}",
             f"  - Экспертный вывод:           {auth.comment}",
+            "",
+            "7. АНОМАЛЬНОЕ ПОВЕДЕНИЕ И ОСОБЕННОСТИ ПРОШИВКИ",
         ])
+        if anomalies_lines:
+            lines.extend([f"  * {a}" for a in anomalies_lines])
+        else:
+            lines.append("  - Аномалий поведения не выявлено (штатная физическая механика)")
         if issues:
             lines.extend([
                 "",
-                "7. ОБНАРУЖЕННЫЕ ПРОБЛЕМЫ И РЕКОМЕНДАЦИИ:",
+                "8. ОБНАРУЖЕННЫЕ ПРОБЛЕМЫ И РЕКОМЕНДАЦИИ:",
                 *[f"  * {iss}" for iss in issues]
             ])
 

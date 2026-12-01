@@ -32,6 +32,11 @@ class StickAnalyzer:
     Separates X and Y metrics to identify specific potentiometer/spring degradation.
     """
 
+    CENTER_SETTLE_SEC: float = 0.35      # Wait 350 ms after deflection/release so transients never enter
+    CENTER_MEASURE_SEC: float = 2.00     # Measure settled resting zero zone over 2.0 seconds
+    CENTER_MAX_SPEED_STEP: float = 0.012 # Max per-step movement considered stationary
+    CENTER_RADIUS_LIMIT: float = 0.22
+
     def __init__(self, name: str = "Left Stick"):
         self.name = name
 
@@ -57,10 +62,33 @@ class StickAnalyzer:
         self.curr_raw_x: int = 0
         self.curr_raw_y: int = 0
 
-        # Stage 1: Center drift per axis
+        # Stage 1: Center drift & zero-drift zone per axis
         self.center_drift_pct: float = 0.0
         self.center_drift_x_pct: float = 0.0
         self.center_drift_y_pct: float = 0.0
+        self.center_samples: collections.deque = collections.deque(maxlen=250)
+        self._passive_center_samples: collections.deque = collections.deque(maxlen=150)
+        self.center_mean_x_pct: float = 0.0
+        self.center_mean_y_pct: float = 0.0
+        self.center_zone_radius_pct: float = 0.0
+        self.center_min_x_pct: float = 0.0
+        self.center_max_x_pct: float = 0.0
+        self.center_min_y_pct: float = 0.0
+        self.center_max_y_pct: float = 0.0
+        self.center_phase: str = "wait"   # 'wait' -> 'settling' -> 'measuring' -> 'done'
+        self.center_progress_pct: float = 0.0
+        self._center_settle_start_ts: Optional[float] = None
+        self._center_measure_start_ts: Optional[float] = None
+        self._center_last_ts: Optional[float] = None
+        self._wall_tick_ts: Optional[float] = None
+        self._center_prev_x: Optional[float] = None
+        self._center_prev_y: Optional[float] = None
+        self._last_motion_ts: Optional[float] = None
+
+        # Behavioral anomaly counters (software deadzone detection)
+        self._exact_zero_hits: int = 0
+        self._inner_micro_hits: int = 0
+        self._had_deflection: bool = False
 
         # Stage 2: Circularity & Outer Envelope
         self.boundary_points: List[Tuple[float, float]] = []
@@ -122,61 +150,175 @@ class StickAnalyzer:
         self.adc_levels: int = 0
         self.adc_bits: float = 0.0
 
+    def reset_stage(self, stage: int):
+        """Resets metrics strictly for a single test stage (0..4) without disturbing other stages."""
+        if stage == 0:
+            self._prev_raw_x = None
+            self._prev_raw_y = None
+            self._adc_raw_buffer_x.clear()
+            self._adc_raw_buffer_y.clear()
+            self._adc_sample_counter = 0
+            self.adc_step_x = 0
+            self.adc_step_y = 0
+            self.adc_levels_x = 0
+            self.adc_levels_y = 0
+            self.adc_bits_x = 0.0
+            self.adc_bits_y = 0.0
+            self.adc_step = 0
+            self.adc_levels = 0
+            self.adc_bits = 0.0
+            self._passive_center_samples.clear()
+            self._exact_zero_hits = 0
+            self._inner_micro_hits = 0
+        elif stage == 1:
+            self.center_drift_pct = 0.0
+            self.center_drift_x_pct = 0.0
+            self.center_drift_y_pct = 0.0
+            self.center_samples.clear()
+            self.center_mean_x_pct = 0.0
+            self.center_mean_y_pct = 0.0
+            self.center_zone_radius_pct = 0.0
+            self.center_min_x_pct = 0.0
+            self.center_max_x_pct = 0.0
+            self.center_min_y_pct = 0.0
+            self.center_max_y_pct = 0.0
+            self.center_phase = "wait"
+            self.center_progress_pct = 0.0
+            self._center_settle_start_ts = None
+            self._center_measure_start_ts = None
+            self._center_last_ts = None
+            self._wall_tick_ts = None
+            self.center_tested = False
+        elif stage == 2:
+            self.boundary_points.clear()
+            self._outer_envelope.clear()
+            self._outer_points.clear()
+            self.circularity_error_pct = 0.0
+            self.max_radial_reach = 0.0
+            self.gate_shape_detected = "Круглый (с безелем)"
+            self.circularity_tested = False
+        elif stage == 3:
+            self._target_samples.clear()
+            self.held_jitter_x = 0.0
+            self.held_jitter_y = 0.0
+            self.peak_jitter_x_pct = 0.0
+            self.peak_jitter_y_pct = 0.0
+            self.peak_jitter_pct = 0.0
+            self.is_inside_target = False
+            self.jitter_tested = False
+        elif stage == 4:
+            self.total_flicks = 0
+            self.total_flicks_x = 0
+            self.total_flicks_y = 0
+            self.snapback_flicks = 0
+            self.snapback_flicks_x = 0
+            self.snapback_flicks_y = 0
+            self.snapback_rate_pct = 0.0
+            self.snapback_rate_x_pct = 0.0
+            self.snapback_rate_y_pct = 0.0
+            self.peak_snapback_pct = 0.0
+            self.peak_snapback_x_pct = 0.0
+            self.peak_snapback_y_pct = 0.0
+            self.snapback_events.clear()
+            self.last_flick_waveform.clear()
+            self._tracking_release = False
+            self._release_max_overshoot = 0.0
+            self.snapback_tested = False
+
     def reset(self):
         """Resets all metrics and trajectory buffers."""
-        self.boundary_points.clear()
-        self._outer_envelope.clear()
-        self._outer_points.clear()
-        self.circularity_error_pct = 0.0
-        self.max_radial_reach = 0.0
-        self.gate_shape_detected = "Круглый (с безелем)"
-        self.center_drift_pct = 0.0
-        self.center_drift_x_pct = 0.0
-        self.center_drift_y_pct = 0.0
-        self.total_flicks = 0
-        self.total_flicks_x = 0
-        self.total_flicks_y = 0
-        self.snapback_flicks = 0
-        self.snapback_flicks_x = 0
-        self.snapback_flicks_y = 0
-        self.snapback_rate_pct = 0.0
-        self.snapback_rate_x_pct = 0.0
-        self.snapback_rate_y_pct = 0.0
-        self.peak_snapback_pct = 0.0
-        self.peak_snapback_x_pct = 0.0
-        self.peak_snapback_y_pct = 0.0
-        self.snapback_events.clear()
-        self.last_flick_waveform.clear()
+        for st in range(5):
+            self.reset_stage(st)
         self._history.clear()
-        self._target_samples.clear()
-        self.held_jitter_x = 0.0
-        self.held_jitter_y = 0.0
-        self.peak_jitter_x_pct = 0.0
-        self.peak_jitter_y_pct = 0.0
-        self.peak_jitter_pct = 0.0
+        self._had_deflection = False
 
-        self.center_tested = False
-        self.circularity_tested = False
-        self.jitter_tested = False
-        self.snapback_tested = False
-        self._tracking_release = False
-        self._release_max_overshoot = 0.0
+    def _process_stage1_event(self, timestamp: float, r_curr: float, step_r: float):
+        """Excludes deflection/return transients and waits for stick stabilization before sampling zero zone."""
+        self._center_last_ts = timestamp
 
-        # Reset ADC measurements
-        self._prev_raw_x = None
-        self._prev_raw_y = None
-        self._adc_raw_buffer_x.clear()
-        self._adc_raw_buffer_y.clear()
-        self._adc_sample_counter = 0
-        self.adc_step_x = 0
-        self.adc_step_y = 0
-        self.adc_levels_x = 0
-        self.adc_levels_y = 0
-        self.adc_bits_x = 0.0
-        self.adc_bits_y = 0.0
-        self.adc_step = 0
-        self.adc_levels = 0
-        self.adc_bits = 0.0
+        if self.center_phase == "done" or self.center_tested:
+            # Only start a fresh measurement if user explicitly deflects the stick again
+            if r_curr >= 0.30:
+                self.reset_stage(1)
+                self._center_last_ts = timestamp
+            return
+
+        if r_curr >= self.CENTER_RADIUS_LIMIT or step_r > self.CENTER_MAX_SPEED_STEP:
+            # Stick is still moving or deflected: discard any transient readings
+            self.center_phase = "wait"
+            self.center_progress_pct = 0.0
+            self._center_settle_start_ts = None
+            self._center_measure_start_ts = None
+            self.center_samples.clear()
+            return
+
+        self._advance_stage1_clock(timestamp, record_sample=True)
+
+    def _advance_stage1_clock(self, now_ts: float, record_sample: bool = True):
+        """Advances Stage 1 settling -> 2.0s zero-zone measurement -> completion."""
+        if self.center_phase == "wait":
+            self._center_settle_start_ts = now_ts
+            self.center_phase = "settling"
+            return
+
+        if self.center_phase == "settling":
+            if self._center_settle_start_ts is None:
+                self._center_settle_start_ts = now_ts
+                return
+            if (now_ts - self._center_settle_start_ts) >= self.CENTER_SETTLE_SEC:
+                self.center_samples.clear()
+                self._center_measure_start_ts = now_ts
+                self.center_phase = "measuring"
+                self.center_progress_pct = 0.0
+                if record_sample:
+                    self.center_samples.append((self.curr_x, self.curr_y))
+                    self._update_center_zone_stats(self.center_samples)
+            return
+
+        if self.center_phase == "measuring":
+            if self._center_measure_start_ts is None:
+                self._center_measure_start_ts = now_ts
+            elapsed = max(0.0, now_ts - self._center_measure_start_ts)
+            if record_sample:
+                self.center_samples.append((self.curr_x, self.curr_y))
+            self._update_center_zone_stats(self.center_samples)
+            self.center_drift_pct = math.hypot(self.center_mean_x_pct, self.center_mean_y_pct)
+            self.center_drift_x_pct = abs(self.center_mean_x_pct)
+            self.center_drift_y_pct = abs(self.center_mean_y_pct)
+            self.center_progress_pct = min(100.0, (elapsed / self.CENTER_MEASURE_SEC) * 100.0)
+            if elapsed >= self.CENTER_MEASURE_SEC:
+                self.center_phase = "done"
+                self.center_progress_pct = 100.0
+                self.center_tested = True
+
+    def tick_center_measurement(self, wall_now: float):
+        """
+        Called from the UI timer (60 FPS) so completely silent sticks (zero evdev events while still)
+        also settle and sample their resting zero zone over the full CENTER_MEASURE_SEC window.
+        """
+        if self.active_stage != 1 or self.center_tested or self.center_phase == "done":
+            self._wall_tick_ts = None
+            return
+
+        r_curr = math.hypot(self.curr_x, self.curr_y)
+        if r_curr >= self.CENTER_RADIUS_LIMIT:
+            self._wall_tick_ts = wall_now
+            return
+
+        if self._wall_tick_ts is None:
+            self._wall_tick_ts = wall_now
+            if self._center_last_ts is None:
+                self._center_last_ts = wall_now
+            if self.center_phase == "wait":
+                self._advance_stage1_clock(self._center_last_ts, record_sample=False)
+            return
+
+        dt = max(0.0, min(0.25, wall_now - self._wall_tick_ts))
+        self._wall_tick_ts = wall_now
+        if self._center_last_ts is None:
+            self._center_last_ts = wall_now
+        self._center_last_ts += dt
+        self._advance_stage1_clock(self._center_last_ts, record_sample=(dt >= 0.005))
 
     def clear_target_samples(self):
         """Clears target samples when entering/leaving a target circle."""
@@ -228,18 +370,39 @@ class StickAnalyzer:
 
         self._history.append((timestamp, self.curr_x, self.curr_y))
 
+        r_curr = math.hypot(self.curr_x, self.curr_y)
+        if self._center_prev_x is None or self._center_prev_y is None:
+            step_r = 0.0
+        else:
+            step_r = math.hypot(self.curr_x - self._center_prev_x, self.curr_y - self._center_prev_y)
+        self._center_prev_x = self.curr_x
+        self._center_prev_y = self.curr_y
+
+        if r_curr >= 0.30:
+            self._had_deflection = True
+        if abs(self.curr_x) <= 0.0045 and abs(self.curr_y) <= 0.0045:
+            self._exact_zero_hits += 1
+        elif 0.005 < r_curr < 0.035:
+            self._inner_micro_hits += 1
+
+        if self._last_motion_ts is None:
+            self._last_motion_ts = timestamp
+        if r_curr >= self.CENTER_RADIUS_LIMIT or step_r > self.CENTER_MAX_SPEED_STEP:
+            self._last_motion_ts = timestamp
+        elif (
+            r_curr < 0.20
+            and not self._tracking_release
+            and (timestamp - self._last_motion_ts) >= self.CENTER_SETTLE_SEC
+        ):
+            self._passive_center_samples.append((self.curr_x, self.curr_y))
+
         # Always track release waveform for bottom oscilloscope
         self._track_waveform_and_snapback(timestamp)
 
         # STAGE-GATED ANALYTICS:
         if self.active_stage == 1:
-            # Stage 1: Center & Drift (separated per axis)
-            dist = math.hypot(self.curr_x, self.curr_y)
-            if dist < 0.20:
-                self.center_drift_pct = dist * 100.0
-                self.center_drift_x_pct = abs(self.curr_x) * 100.0
-                self.center_drift_y_pct = abs(self.curr_y) * 100.0
-                self.center_tested = True
+            # Stage 1: Settling + Extended Resting Zero-Zone Capture
+            self._process_stage1_event(timestamp, r_curr, step_r)
 
         elif self.active_stage == 2:
             # Stage 2: Circularity 360°
@@ -571,7 +734,7 @@ class StickAnalyzer:
                 if self.active_stage == 4:
                     self.snapback_tested = True
                     overshoot_pct = self._release_max_overshoot * 100.0
-                    has_snap = (self._release_max_overshoot >= 0.05)
+                    has_snap = (self._release_max_overshoot > 0.06)
 
                     if primary_x:
                         self.total_flicks_x += 1
@@ -593,7 +756,7 @@ class StickAnalyzer:
                     self.snapback_rate_pct = (self.snapback_flicks / self.total_flicks) * 100.0
                     self.peak_snapback_pct = max(self.peak_snapback_x_pct, self.peak_snapback_y_pct)
 
-                    # Snapback occurs if overshoot exceeds 5.0%
+                    # Snapback occurs if overshoot exceeds 6.0% (6..18% acceptable, >18% defect)
                     if has_snap:
                         axis_name = "X-Axis" if primary_x else "Y-Axis"
                         event = SnapbackEvent(
@@ -608,26 +771,103 @@ class StickAnalyzer:
 
                 self._tracking_release = False
 
+    def _update_center_zone_stats(self, samples: collections.deque):
+        """Computes centroid, bounds, and spread radius (%) of resting zero cluster."""
+        if not samples:
+            return
+        xs_pct = [p[0] * 100.0 for p in samples]
+        ys_pct = [p[1] * 100.0 for p in samples]
+        mx = sum(xs_pct) / len(xs_pct)
+        my = sum(ys_pct) / len(ys_pct)
+        self.center_mean_x_pct = mx
+        self.center_mean_y_pct = my
+        self.center_min_x_pct = min(xs_pct)
+        self.center_max_x_pct = max(xs_pct)
+        self.center_min_y_pct = min(ys_pct)
+        self.center_max_y_pct = max(ys_pct)
+        self.center_zone_radius_pct = max(
+            math.hypot(px - mx, py - my) for px, py in zip(xs_pct, ys_pct)
+        )
+
+    def detect_anomalies(self) -> Dict[str, bool]:
+        """
+        Detects firmware/hardware stick anomalies:
+        - exact_zero: stick returns/snaps cleanly to 0.0 without micro-noise (software deadzone/rounding)
+        - exact_circle: circularity error < 1.5% across >=50% perimeter (software bezel clamping)
+        - square_gate: diagonal reach ~1.41 / sqrt(2) (no physical bezel / square window)
+        """
+        exact_zero = bool(
+            self._had_deflection
+            and self._inner_micro_hits == 0
+            and (
+                (self.center_tested and self.center_drift_pct <= 0.45 and self._exact_zero_hits >= 5)
+                or self._exact_zero_hits >= 20
+            )
+        )
+        exact_circle = bool(
+            self.circularity_tested
+            and len(self._outer_envelope) >= 36
+            and self.circularity_error_pct < 1.6
+            and max(self._outer_envelope.values(), default=0.0) <= 1.06
+        )
+        square_gate = bool(
+            self.circularity_tested
+            and (
+                max(self._outer_envelope.values(), default=0.0) >= 1.25
+                or "квадрат" in self.gate_shape_detected.lower()
+            )
+        )
+        return {
+            "exact_zero": exact_zero,
+            "exact_circle": exact_circle,
+            "square_gate": square_gate,
+        }
+
     def get_summary(self) -> Dict:
         snapback_count = len(self.snapback_events)
         max_snapback_pct = self.peak_snapback_pct
         max_snap_x = self.peak_snapback_x_pct
         max_snap_y = self.peak_snapback_y_pct
 
+        # Grading: <= 6% good, <= 18% acceptable, > 18% defect
+        if self.snapback_tested and max_snapback_pct > 18.0:
+            snapback_grade = "DEFECT"
+        elif self.snapback_tested and max_snapback_pct > 6.0:
+            snapback_grade = "ACCEPTABLE"
+        else:
+            snapback_grade = "GOOD"
+
         status = "PASS"
         issues = []
-        if self.circularity_tested and self.circularity_error_pct > 8.0:
+        anomalies_map = self.detect_anomalies()
+        if self.circularity_tested and self.circularity_error_pct > 8.0 and not anomalies_map["square_gate"]:
             status = "WARNING"
             issues.append(f"Повышенная ошибка геометрии ({self.circularity_error_pct:.1f}%)")
-        if self.snapback_tested and self.snapback_rate_pct > 20.0 and max_snapback_pct > 5.0:
+        if snapback_grade == "DEFECT":
             status = "FAIL_SNAPBACK"
-            issues.append(f"Высокая вероятность Snapback ({self.snapback_rate_pct:.0f}%, пик {max_snapback_pct:.1f}%)")
-        elif self.snapback_tested and self.snapback_rate_pct > 0.0:
-            status = "WARNING"
-            issues.append(f"Зафиксирован Snapback (вероятность {self.snapback_rate_pct:.0f}%, пик {max_snapback_pct:.1f}%)")
+            issues.append(f"Высокий отскок Snapback ({self.snapback_rate_pct:.0f}%, пик {max_snapback_pct:.1f}% > 18%)")
+        elif snapback_grade == "ACCEPTABLE":
+            if status == "PASS":
+                status = "ACCEPTABLE"
         if self.jitter_tested and self.peak_jitter_pct > 2.0:
             status = "WARNING"
             issues.append(f"Повышенный джиттер ({self.peak_jitter_pct:.2f}%)")
+
+        # Populate resting zone stats from passive center samples if Stage 1 wasn't explicitly run
+        zone_samples = self.center_samples if self.center_samples else self._passive_center_samples
+        if zone_samples and not self.center_samples:
+            self._update_center_zone_stats(zone_samples)
+            last_x, last_y = zone_samples[-1]
+            if not self.center_tested:
+                self.center_drift_pct = math.hypot(last_x, last_y) * 100.0
+                self.center_drift_x_pct = abs(last_x) * 100.0
+                self.center_drift_y_pct = abs(last_y) * 100.0
+
+        # Downsample center points up to ~120 entries for lightweight PDF plotting
+        samples_list = list(zone_samples)
+        if len(samples_list) > 120:
+            step = max(1, len(samples_list) // 120)
+            samples_list = samples_list[::step]
 
         # Finalize any in-flight ADC calculations
         if self._adc_raw_buffer_x or self._adc_raw_buffer_y:
@@ -638,7 +878,21 @@ class StickAnalyzer:
             "center_drift_pct": self.center_drift_pct,
             "center_drift_x_pct": self.center_drift_x_pct,
             "center_drift_y_pct": self.center_drift_y_pct,
-            "center_tested": self.center_tested,
+            "center_mean_x_pct": self.center_mean_x_pct,
+            "center_mean_y_pct": self.center_mean_y_pct,
+            "center_min_x_pct": self.center_min_x_pct,
+            "center_max_x_pct": self.center_max_x_pct,
+            "center_min_y_pct": self.center_min_y_pct,
+            "center_max_y_pct": self.center_max_y_pct,
+            "center_zone_radius_pct": self.center_zone_radius_pct,
+            "center_samples": samples_list,
+            "center_tested": self.center_tested or bool(zone_samples),
+            "boundary_points": list(self.boundary_points),
+            "anomaly_exact_zero": anomalies_map["exact_zero"],
+            "anomaly_exact_circle": anomalies_map["exact_circle"],
+            "anomaly_square_gate": anomalies_map["square_gate"],
+            "anomalies": [k for k, v in anomalies_map.items() if v],
+            "snapback_grade": snapback_grade,
             "circularity_error_pct": self.circularity_error_pct,
             "circularity_tested": self.circularity_tested,
             "gate_shape": self.gate_shape_detected,

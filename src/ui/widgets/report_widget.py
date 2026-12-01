@@ -7,9 +7,10 @@ Supports bilingual Russian (RU) and English (EN) generation.
 import os
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QTextEdit, QFileDialog, QMessageBox
+    QTextEdit, QFileDialog, QMessageBox, QFrame
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 
 from ...reports.text_report import generate_text_report
 from ...reports.pdf_report import generate_pdf_report, get_last_pdf_error
@@ -57,6 +58,64 @@ class ReportWidget(QWidget):
         self.txt_view.setReadOnly(True)
         layout.addWidget(self.txt_view)
 
+        # Chromium-style bottom save status bar (hidden until export succeeds)
+        self._last_saved_path: str = ""
+        self.save_bar = QFrame()
+        self.save_bar.setObjectName("save_status_bar")
+        self.save_bar.setStyleSheet(
+            "QFrame#save_status_bar {"
+            "  background-color: #1E293B;"
+            "  border: 1px solid #334155;"
+            "  border-top: 2px solid #10B981;"
+            "  border-radius: 6px;"
+            "}"
+        )
+        bar_layout = QHBoxLayout(self.save_bar)
+        bar_layout.setContentsMargins(10, 5, 8, 5)
+        bar_layout.setSpacing(8)
+
+        self.btn_open_file = QPushButton()
+        self.btn_open_file.setCursor(Qt.PointingHandCursor)
+        self.btn_open_file.clicked.connect(self._open_saved_file)
+        bar_layout.addWidget(self.btn_open_file)
+
+        bar_layout.addStretch()
+
+        self.btn_open_folder = QPushButton(tr("btn_open_folder"))
+        self.btn_open_folder.setCursor(Qt.PointingHandCursor)
+        self.btn_open_folder.clicked.connect(self._open_saved_folder)
+        bar_layout.addWidget(self.btn_open_folder)
+
+        self.btn_close_bar = QPushButton(tr("btn_close_bar"))
+        self.btn_close_bar.setFixedWidth(28)
+        self.btn_close_bar.setCursor(Qt.PointingHandCursor)
+        self.btn_close_bar.setToolTip(tr("tip_close_bar"))
+        self.btn_close_bar.clicked.connect(self.save_bar.hide)
+        bar_layout.addWidget(self.btn_close_bar)
+
+        self.save_bar.setVisible(False)
+        layout.addWidget(self.save_bar)
+
+    def _show_saved_bar(self, filepath: str):
+        """Shows Chromium-style bottom status bar for a successfully saved report file."""
+        self._last_saved_path = filepath
+        fname = os.path.basename(filepath)
+        self.btn_open_file.setText(tr("file_saved_bar_fmt", filename=fname))
+        self.btn_open_file.setToolTip(tr("tip_open_saved_file", path=filepath))
+        self.btn_open_folder.setText(tr("btn_open_folder"))
+        self.btn_close_bar.setToolTip(tr("tip_close_bar"))
+        self.save_bar.setVisible(True)
+
+    def _open_saved_file(self):
+        if self._last_saved_path and os.path.exists(self._last_saved_path):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self._last_saved_path))
+
+    def _open_saved_folder(self):
+        if self._last_saved_path:
+            folder = os.path.dirname(os.path.abspath(self._last_saved_path))
+            if os.path.isdir(folder):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
     def retranslate_ui(self):
         """Retranslates all text elements to active language."""
         self.lbl_title.setText(tr("report_header_title"))
@@ -64,6 +123,12 @@ class ReportWidget(QWidget):
         self.btn_copy.setText(tr("btn_copy_clipboard"))
         self.btn_pdf.setText(tr("btn_export_pdf"))
         self.btn_txt.setText(tr("btn_export_txt"))
+        if self._last_saved_path:
+            fname = os.path.basename(self._last_saved_path)
+            self.btn_open_file.setText(tr("file_saved_bar_fmt", filename=fname))
+            self.btn_open_file.setToolTip(tr("tip_open_saved_file", path=self._last_saved_path))
+        self.btn_open_folder.setText(tr("btn_open_folder"))
+        self.btn_close_bar.setToolTip(tr("tip_close_bar"))
         self.refresh_report()
 
     def _collect_data(self):
@@ -108,7 +173,7 @@ class ReportWidget(QWidget):
             try:
                 with open(path, 'w', encoding='utf-8') as f:
                     f.write(text)
-                QMessageBox.information(self, "Success", tr("txt_export_success", path=path))
+                self._show_saved_bar(path)
             except Exception as e:
                 QMessageBox.critical(self, "Error", f"Failed to save file: {e}")
 
@@ -119,7 +184,7 @@ class ReportWidget(QWidget):
         if path:
             ok = generate_pdf_report(path, dev_info, pdata, bdata, ls, rs, trigs, lang=i18n.current_lang)
             if ok:
-                QMessageBox.information(self, "Success", tr("pdf_export_success", path=path))
+                self._show_saved_bar(path)
             else:
                 err = get_last_pdf_error() or "Cannot generate PDF (verify file write permissions)."
                 QMessageBox.critical(self, "PDF Generation Error", tr("pdf_export_error", err=err))

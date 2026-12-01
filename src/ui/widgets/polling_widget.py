@@ -107,7 +107,12 @@ class PollingWidget(QWidget):
         ])
 
         conn_type = tr("polling_conn_wireless") if self.analyzer.is_wireless else tr("polling_conn_wired")
-        drops_tag = f"{tr('polling_drops')} <b>{self.analyzer.dropped_packets_count}</b>" if self.analyzer.is_wireless else tr("polling_drops_excluded")
+        if self.analyzer.hw_seq_supported:
+            drops_tag = f"{tr('polling_drops_seq')} <b>{self.analyzer.dropped_packets_count}</b>"
+        elif self.analyzer.is_wireless:
+            drops_tag = tr("polling_drops_no_seq")
+        else:
+            drops_tag = tr("polling_drops_excluded")
 
         self.lbl_stats.setText(
             f"{tr('polling_bus')} <b>{target_ms:.2f} ms</b> | "

@@ -9,6 +9,7 @@ Provides guided testing stages with clean, stable instructional prompts:
 """
 
 import math
+import time
 from typing import Dict, List, Optional, Tuple
 
 from PySide6.QtWidgets import (
@@ -271,6 +272,10 @@ class StickWidget(QWidget):
         elif idx == 1:
             if self.analyzer.center_tested:
                 self.lbl_hint.setText(tr("hint_center_done", drift=self.analyzer.center_drift_pct))
+            elif self.analyzer.center_phase == "measuring":
+                self.lbl_hint.setText(tr("hint_center_measuring", pct=int(self.analyzer.center_progress_pct)))
+            elif self.analyzer.center_phase == "settling":
+                self.lbl_hint.setText(tr("hint_center_settling"))
             else:
                 self.lbl_hint.setText(tr("hint_center"))
         elif idx == 2:
@@ -294,11 +299,16 @@ class StickWidget(QWidget):
                 self.lbl_hint.setText(tr("hint_snapback_done", x_rate=int(self.analyzer.snapback_rate_x_pct), y_rate=int(self.analyzer.snapback_rate_y_pct)))
 
     def reset_data(self):
-        self.analyzer.reset()
-        self.target_hold_timer_frames = 0
-        self.target_settling_frames = 0
-        self.target_zone_idx = 0
-        self._on_stage_changed(self.current_stage, emit_signal=False)
+        """Resets only the currently active test stage so earlier stages stay intact."""
+        self.analyzer.reset_stage(self.current_stage)
+        if self.current_stage == 3:
+            self.target_hold_timer_frames = 0
+            self.target_settling_frames = 0
+            self.target_zone_idx = 0
+            self.canvas.active_target_idx = 0
+        self.canvas.update()
+        self._update_hint_text()
+        self.update_view()
 
     def update_view(self):
         x, y = self.analyzer.curr_x, self.analyzer.curr_y
@@ -330,8 +340,13 @@ class StickWidget(QWidget):
 
         # Stable instructional transitions
         if self.current_stage == 1:
+            self.analyzer.tick_center_measurement(time.monotonic())
             if self.analyzer.center_tested:
                 self.lbl_hint.setText(tr("hint_center_done", drift=self.analyzer.center_drift_pct))
+            elif self.analyzer.center_phase == "measuring":
+                self.lbl_hint.setText(tr("hint_center_measuring", pct=int(self.analyzer.center_progress_pct)))
+            elif self.analyzer.center_phase == "settling":
+                self.lbl_hint.setText(tr("hint_center_settling"))
             else:
                 self.lbl_hint.setText(tr("hint_center"))
 

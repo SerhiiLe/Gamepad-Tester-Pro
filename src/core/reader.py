@@ -114,3 +114,86 @@ class InputReader:
                 pass
             self._fd = None
 
+
+class HidrawSeqReader:
+    """
+    Background reader for Sony DualSense /raw HID packets to extract exact hardware
+    sequence counters and arrival timestamps for true packet-loss & polling analysis.
+    """
+
+    def __init__(
+        self,
+        hidraw_path: str,
+        is_dualsense: bool = True,
+        packet_callback: Optional[Callable[[float, int], None]] = None,
+    ):
+        self.hidraw_path = hidraw_path
+        self.is_dualsense = is_dualsense
+        self.packet_callback = packet_callback
+        self._running = False
+        self._thread: Optional[threading.Thread] = None
+        self._fd: Optional[int] = None
+
+    def start(self):
+        """Starts background hidraw sequence reading thread."""
+        if self._running:
+            return
+        self._running = True
+        self._thread = threading.Thread(target=self._worker, daemon=True, name="HidrawSeqThread")
+        self._thread.start()
+
+    def stop(self):
+        """Stops background reading thread and closes file descriptor."""
+        self._running = False
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=0.3)
+        self._thread = None
+        if self._fd is not None:
+            try:
+                os.close(self._fd)
+            except Exception:
+                pass
+            self._fd = None
+
+    def _worker(self):
+        try:
+            self._fd = os.open(self.hidraw_path, os.O_RDONLY | os.O_NONBLOCK)
+        except Exception as e:
+            print(f"[HidrawSeqReader] Cannot open {self.hidraw_path}: {e}")
+            self._running = False
+            return
+
+        while self._running:
+            try:
+                r, _, _ = select.select([self._fd], [], [], 0.05)
+                if not r:
+                    continue
+
+                while self._running:
+                    try:
+                        data = os.read(self._fd, 128)
+                    except (BlockingIOError, InterruptedError):
+                        break
+                    if not data:
+                        break
+                    ts = time.monotonic()
+                    if self.is_dualsense:
+                        rep_id = data[0]
+                        if rep_id == 0x31 and len(data) >= 14:
+                            if self.packet_callback:
+                                self.packet_callback(ts, data[13])
+                        elif rep_id == 0x01 and len(data) >= 8:
+                            if self.packet_callback:
+                                self.packet_callback(ts, data[7])
+            except Exception as e:
+                if self._running:
+                    print(f"[HidrawSeqReader] Exception in reader loop: {e}")
+                break
+
+        if self._fd is not None:
+            try:
+                os.close(self._fd)
+            except Exception:
+                pass
+            self._fd = None
+
